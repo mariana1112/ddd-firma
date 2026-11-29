@@ -4,7 +4,9 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useContext, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { buildReport, costName, formatPln, PAY_METHODS, periodOf, periodTitle, reportText, shiftPeriod, type Period, type PeriodKind, byTechnician, initials, technicianLines } from '../data/reports';
-import { expenses, orders, trips, visits } from '../data/repo';
+import { expenses, orders, payments, trips, visits } from '../data/repo';
+import { cashMonth, isHandover } from '../data/cash';
+import { CashSettlement, cashText } from './cash-settlement';
 import { getAppSettings, getProfile, getUiSyncState, ownedBy } from '../data/settings';
 import { orderAddress, PAY_NAMES, pestName, firstName } from '../data/texts';
 import { formatDate, todayWarsaw } from '../lib/dates';
@@ -53,6 +55,9 @@ export function ReportsPage() {
       visits: (await visits.all()).filter((v) => everyone || ownedBy(v.technicianId, who, self)),
       allVisits: await visits.all(),
       bonusTo: everyone ? null : who,
+      // Odbiory gotówki technika (rozliczenie z szefem w raporcie miesięcznym).
+      handovers: (await payments.all()).filter((p) => isHandover(p) && !everyone && ownedBy(p.ownerId ?? null, who, self)),
+      who,
       orders: await orders.all(),
       expenses: own(await expenses.all()),
       trips: own(await trips.all()),
@@ -73,7 +78,11 @@ export function ReportsPage() {
   const allName = inPanel ? 'wszyscy technicy' : data.regionName ? `wszyscy technicy, region ${data.regionName}` : 'wszyscy technicy';
   const names = { technician: data.everyone ? allName : data.profile.name || 'technik', bossGenitive: data.settings.bossName };
   const shares = data.everyone ? byTechnician(report) : [];
-  const text = shares.length ? `${reportText(report, names)}\n\nPodział na techników:\n${technicianLines(shares).join('\n')}` : reportText(report, names);
+  // Raport miesięczny jednego technika: rozliczenie gotówki (odbiory, reszta przechodząca na następny miesiąc).
+  const month = period.kind === 'miesiac' && !data.everyone && data.synced !== undefined ? period.from.slice(0, 7) : null;
+  const cash = month ? cashMonth(month, data, data.handovers) : null;
+  const base = shares.length ? `${reportText(report, names)}\n\nPodział na techników:\n${technicianLines(shares).join('\n')}` : reportText(report, names);
+  const text = cash ? `${base}\n\n${cashText(cash)}` : base;
   const isCurrent = period.from === periodOf(period.kind, todayWarsaw()).from;
 
   const pdf = async () => {
@@ -152,6 +161,9 @@ export function ReportsPage() {
         {withKm && <Stat label="Km służbowo (VAT)" value={`${report.km.sluzbowy} km`} />}
         {withKm && <Stat label="w tym prywatne" value={`${report.km.prywatny} km`} />}
       </div>
+      {month && (
+        <CashSettlement month={month} data={data} handovers={data.handovers} boss={data.owner} owner={{ id: data.who, name: data.profile.name }} />
+      )}
       {report.unpaid > 0 && (
         <Group title={`Bez zapisanej płatności (${report.unpaid})`}>
           {report.visits
