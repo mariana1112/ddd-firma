@@ -304,19 +304,24 @@ export function descriptionCopy(
   return lines.join('\n');
 }
 
+/** Nazwa usługi na fakturze, np. „dezynsekcja – karaluchy (żel), zabieg GDA-0014/I”; przy gryzoniach deratyzacja. */
+export function serviceName(order: Pick<Order, 'pest' | 'pestOther'>, visit: Pick<Visit, 'treatments'>, code: string): string {
+  const methods = [...new Set(visit.treatments)].join(', ');
+  return `${order.pest === 'gryzonie' ? 'deratyzacja' : 'dezynsekcja'} – ${pestName(order).toLowerCase()}${methods ? ` (${methods})` : ''}, zabieg ${code}`;
+}
+
 /** Dane do wystawienia faktury za zabieg: nabywca, NIP, adres, e-mail, usługa, data, kwota i płatność. */
 export function invoiceCopy(order: Order, visit: Visit, vatRate: number, code: string): string {
   const vat = order.invoice === 'vat';
   const gross = visit.amount ?? 0;
   const net = Math.round((gross * 100) / (100 + vatRate));
   const address = order.invoiceAddress.trim() || [orderAddress(order), order.postalCode].filter(Boolean).join(', ');
-  const methods = [...new Set(visit.treatments.length ? visit.treatments : [])].join(', ');
   // Paragon: bez nabywcy i adresu, wystarczy e-mail, na który idzie.
   if (order.invoice === 'paragon') {
     return [
       'Paragon (na e-mail)',
       `E-mail: ${order.email.trim() || '—'}`,
-      `Usługa: dezynsekcja – ${pestName(order).toLowerCase()}${methods ? ` (${methods})` : ''}, zabieg ${code}`,
+      `Usługa: ${serviceName(order, visit, code)}`,
       visit.doneOn && `Data wykonania: ${visit.doneOn.split('-').reverse().join('.')}`,
       `Kwota: ${zl(gross)} zł`,
       visit.payMethod && `Płatność: ${PAY_NAMES[visit.payMethod]}`,
@@ -330,7 +335,7 @@ export function invoiceCopy(order: Order, visit: Visit, vatRate: number, code: s
     vat && `NIP: ${order.nip.trim() || '—'}`,
     `Adres: ${address || '—'}`,
     order.email.trim() && `E-mail: ${order.email.trim()}`,
-    `Usługa: dezynsekcja – ${pestName(order).toLowerCase()}${methods ? ` (${methods})` : ''}, zabieg ${code}`,
+    `Usługa: ${serviceName(order, visit, code)}`,
     visit.doneOn && `Data wykonania: ${visit.doneOn.split('-').reverse().join('.')}`,
     vat ? `Kwota: ${zl(gross)} zł brutto (netto ${zl(net)} zł, VAT ${vatRate}%)` : `Kwota: ${zl(gross)} zł`,
     visit.payMethod && `Płatność: ${PAY_NAMES[visit.payMethod]}`,

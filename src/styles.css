@@ -5041,3 +5041,8 @@ dialog.pdf-preview::backdrop {
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
 }
+
+/* Dokumenty księgowej: faktura czekająca na wykonanie zabiegu jest przygaszona */
+.doc-row-later {
+  opacity: 0.6;
+}

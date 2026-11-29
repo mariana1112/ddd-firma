@@ -270,8 +270,11 @@ export interface Order extends BaseRecord {
   /** Księgowość: faktura wystawiona i jej numer. */
   invoiceDone?: boolean;
   invoiceNumber?: string;
-  /** Księgowość: protokół przygotowany. */
+  /** Księgowość: protokół przygotowany (i kiedy). */
   protocolDone?: boolean;
+  protocolDoneAt?: string | null;
+  /** Uwagi księgowej drukowane na protokole (np. dodatkowe zalecenia); puste: tylko dane z zabiegów. */
+  protocolNote?: string;
   /** Uwagi księgowej do zlecenia. */
   accountingNote?: string;
   /** Księgowa zgłasza problem do wyjaśnienia z technikiem (opis w uwagach); widać go w kalendarzu i na zabiegu. */

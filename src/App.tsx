@@ -16,7 +16,8 @@ import { ReportsPage } from './features/reports';
 import { BackupPage, MorePage, SettingsPage, TrashPage } from './features/settings';
 import { TripsPage } from './features/trips';
 import { CardPage } from './features/card';
-import { AccountingOrderPage, AccountingPage, CorrectionsPage, PaymentsPage } from './features/accounting';
+import { AccountingOrderPage, CorrectionsPage, PaymentsPage } from './features/accounting';
+import { AccountingPage, InvoiceDocPage, ProtocolDocPage } from './features/accounting-docs';
 import { ChatButton, ChatPage, NotificationBell, NotificationsPage } from './features/communication';
 import { VisitPage } from './features/visit';
 import { RegionPage } from './features/regions';
@@ -30,7 +31,7 @@ import { HeaderExtraContext, Loading } from './ui/kit';
 // Kalendarz jest największą zależnością ekranów, więc nie spowalnia startu aplikacji.
 const CalendarPage = lazy(() => import('./features/calendar'));
 
-const TABS: Array<{ to: string; label: string; icon: IconName; end?: boolean; also?: string[] }> = [
+const TABS: Array<{ to: string; label: string; icon: IconName; end?: boolean; also?: string[]; except?: string[] }> = [
   { to: '/', label: 'Pulpit', icon: 'home', end: true },
   { to: '/kalendarz', label: 'Kalendarz', icon: 'calendar' },
   { to: '/zlecenia', label: 'Zlecenia', icon: 'clipboard', also: ['/zabieg', '/klient'] },
@@ -40,10 +41,11 @@ const TABS: Array<{ to: string; label: string; icon: IconName; end?: boolean; al
 
 /** Księgowa nie dodaje kosztów ani przejazdów: zamiast Pulpitu i Kalendarza ma swój panel. */
 const ACCOUNTANT_TABS: typeof TABS = [
-  { to: '/', label: 'Księgowość', icon: 'receipt', end: true, also: ['/ksiegowosc'] },
+  { to: '/', label: 'Dokumenty', icon: 'receipt', end: true, also: ['/ksiegowosc'], except: ['/ksiegowosc/platnosci', '/ksiegowosc/poprawki'] },
   { to: '/zlecenia', label: 'Zlecenia', icon: 'clipboard', also: ['/zabieg'] },
   { to: '/raporty', label: 'Raporty', icon: 'chart' },
-  TABS[4],
+  // Sprawdzanie wpłat i poprawki raportów księgowa otwiera z „Więcej”.
+  { ...TABS[4], also: [...(TABS[4].also ?? []), '/ksiegowosc/platnosci', '/ksiegowosc/poprawki'] },
 ];
 
 const useRole = () => useLiveQuery(async () => (await getSyncState())?.role ?? null);
@@ -68,7 +70,7 @@ function Navigation() {
           to={tab.to}
           end={tab.end}
           className={({ isActive }) =>
-            isActive || tab.also?.some((p) => pathname.startsWith(p)) ? 'tab active' : 'tab'
+            (isActive || tab.also?.some((p) => pathname.startsWith(p))) && !tab.except?.some((p) => pathname.startsWith(p)) ? 'tab active' : 'tab'
           }
         >
           <Icon name={tab.icon} size={24} />
@@ -126,6 +128,8 @@ function AppRoutes() {
       <Route path="/ksiegowosc" element={<AccountingPage />} />
       <Route path="/ksiegowosc/poprawki" element={<CorrectionsPage />} />
       <Route path="/ksiegowosc/platnosci" element={<PaymentsPage />} />
+      <Route path="/ksiegowosc/faktura/:visitId" element={<InvoiceDocPage />} />
+      <Route path="/ksiegowosc/protokol/:orderId" element={<ProtocolDocPage />} />
       <Route path="/ksiegowosc/:id" element={<AccountingOrderPage />} />
       <Route path="/kalendarz" element={<CalendarPage />} />
       <Route path="/zlecenia" element={<OrdersPage />} />

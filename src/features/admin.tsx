@@ -1075,7 +1075,7 @@ export function AdminPage() {
       <SavedPasswordsSection state={state} />
 
       <Group title="Księgowość">
-        <Row to="/ksiegowosc" icon="receipt" title="Panel księgowej" sub="Faktury i protokoły do zrobienia, zamknięte zlecenia" />
+        <Row to="/ksiegowosc" icon="receipt" title="Dokumenty księgowej" sub="Faktury, paragony i protokoły do wystawienia" />
         <Row to="/ksiegowosc/poprawki" icon="edit" title="Poprawki raportów" sub="Kwoty zabiegów, koszty i kilometry techników" />
       </Group>
 

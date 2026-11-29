@@ -1,7 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { accountingState, accountingTasks, bankPayments, doneVisits, invoiceAmount, paymentUnchecked, pendingInvoices, readyToClose, TASK_LABEL, taskDone, visitInvoiced } from '../data/accounting';
+import { accountingState, bankPayments, doneVisits, invoiceAmount, paymentUnchecked, pendingInvoices, readyToClose, visitInvoiced } from '../data/accounting';
 import { documentWord } from '../data/invoice';
 import { getProfile, VAT_RATE } from '../data/settings';
 import { methodNames } from '../data/methods';
@@ -10,7 +10,6 @@ import { VisitSummary } from './visit-summary';
 import { PayBadge } from './common';
 import { orderCode, roman, visitLabel } from '../data/codes';
 import { deleteExpense } from '../data/domain';
-import { orderMatches } from '../data/order-search';
 import { costName, formatPln, periodOf, shiftPeriod, type Period, type PeriodKind } from '../data/reports';
 import { expenses, orders, trips, visits } from '../data/repo';
 import { getRegions } from '../data/settings';
@@ -20,118 +19,10 @@ import { formatDate, todayWarsaw } from '../lib/dates';
 import { moneyToInput, parseMoney } from '../lib/money';
 import { useFeedback } from '../ui/feedback';
 import { Icon } from '../ui/icons';
-import { Badge, Chips, Empty, Field, Group, Info, Loading, NotFound, Page, Row, Search, Sheet } from '../ui/kit';
-
-type Tab = 'czeka' | 'zamkniete';
-
-/**
- * Panel księgowej: zlecenia, w których klient chce fakturę albo protokół. „Do zrobienia” to zlecenia niezamknięte,
- * „Zrobione” to zamknięte przez księgową. Zlecenie trafia tu, gdy technik zaznaczy fakturę albo protokół.
- */
-export function AccountingPage() {
-  const data = useLiveQuery(async () => ({ orders: await orders.all(), visits: await visits.all(), regions: await getRegions() }));
-  const [tab, setTab] = useState<Tab>('czeka');
-  const [query, setQuery] = useState('');
-  // Szybki wybór regionu: księgowa i admin widzą wszystkie regiony.
-  const [region, setRegion] = useState('');
-
-  const rows = useMemo(() => {
-    if (!data) return [];
-    const byOrder = new Map<string, Visit[]>();
-    for (const v of data.visits) byOrder.set(v.orderId, [...(byOrder.get(v.orderId) ?? []), v]);
-    return data.orders
-      .map((order) => ({ order, list: byOrder.get(order.id) ?? [], state: accountingState(order, byOrder.get(order.id) ?? []) }))
-      .filter((r) => r.state !== 'brak' && orderMatches(r.order, query) && (!region || r.order.branchId === region));
-  }, [data, query, region]);
-
-  if (!data) return <Loading />;
-  const waiting = rows
-    .filter((r) => r.state === 'czeka')
-    // Najpierw zlecenia z wykonanym zabiegiem (jest kwota do faktury), od najstarszych.
-    .sort((a, b) => Number(doneVisits(b.list).length > 0) - Number(doneVisits(a.list).length > 0) || a.order.number - b.order.number);
-  const closed = rows
-    .filter((r) => r.state === 'zamkniete')
-    .sort((a, b) => (b.order.accountingClosedAt ?? '').localeCompare(a.order.accountingClosedAt ?? ''));
-  const shown = tab === 'czeka' ? waiting : closed;
-  const newPayments = bankPayments(data.visits).filter(paymentUnchecked).length;
-
-  return (
-    <Page title="Księgowość">
-      {Object.keys(data.regions).length > 1 && (
-        <label className="region-line region-switch">
-          <span>region</span>
-          <select value={region} aria-label="Region" onChange={(e) => setRegion(e.target.value)}>
-            <option value="">wszystkie</option>
-            {Object.entries(data.regions)
-              .sort((a, b) => a[1].name.localeCompare(b[1].name, 'pl'))
-              .map(([id, info]) => (
-                <option key={id} value={id}>
-                  {info.name.toLowerCase()}
-                </option>
-              ))}
-          </select>
-        </label>
-      )}
-      <Group>
-        <Row
-          to="/ksiegowosc/platnosci"
-          icon="wallet"
-          title="BLIK i przelewy"
-          sub="Nowe wpłaty od klientów do sprawdzenia na koncie"
-          trailing={newPayments > 0 ? <Badge tone="warn">Nowe: {newPayments}</Badge> : <Badge tone="ok">Wszystko sprawdzone</Badge>}
-        />
-      </Group>
-      <Search value={query} onChange={setQuery} placeholder="Szukaj: nazwisko, adres, kod, fv23, fv, prot" />
-      <Chips
-        value={tab}
-        onChange={setTab}
-        options={[
-          { value: 'czeka', label: 'Do zrobienia', count: waiting.length },
-          { value: 'zamkniete', label: 'Zrobione' },
-        ]}
-      />
-      <Group>
-        {shown.length === 0 && <Empty title={tab === 'czeka' ? 'Nic nie czeka na księgową' : 'Brak zamkniętych zleceń'} />}
-        {shown.map(({ order, list }) => {
-          const done = doneVisits(list);
-          return (
-            <Row
-              key={order.id}
-              to={`/ksiegowosc/${order.id}`}
-              title={
-                <>
-                  <span className="order-number">{orderCode(order)}</span> {order.clientName}
-                </>
-              }
-              sub={orderAddress(order)}
-              meta={
-                <>
-                  {done.length ? `Wykonane zabiegi: ${done.length}, razem ${formatPln(invoiceAmount(list))}` : 'Zabieg jeszcze niewykonany'}
-                  <span className="row-tags">
-                    {accountingTasks(order).map((t) => (
-                      <Badge key={t} tone={taskDone(order, t, list) ? 'ok' : 'warn'}>
-                        {t === 'faktura' ? INVOICES[order.invoice] : TASK_LABEL[t]}
-                        {t === 'faktura' && done.length > 1 ? ` ${done.length - pendingInvoices(order, list).length}/${done.length}` : ''}
-                        {taskDone(order, t, list) ? ' ✓' : ''}
-                      </Badge>
-                    ))}
-                  </span>
-                </>
-              }
-            />
-          );
-        })}
-      </Group>
-      <Group title="Raporty">
-        <Row to="/ksiegowosc/poprawki" icon="edit" title="Poprawki raportów" sub="Kwoty zabiegów, koszty i kilometry techników" />
-        <Row to="/raporty" icon="chart" title="Raporty" sub="Dzień, tydzień, miesiąc wszystkich techników, PDF" />
-      </Group>
-    </Page>
-  );
-}
+import { Chips, Empty, Field, Group, Info, Loading, NotFound, Page, Row, Sheet } from '../ui/kit';
 
 /** Pole tekstowe zapisywane po wyjściu z pola. */
-function SavedText(props: { label: string; value: string; placeholder?: string; multiline?: boolean; onSave: (value: string) => Promise<unknown> }) {
+export function SavedText(props: { label: string; value: string; placeholder?: string; multiline?: boolean; onSave: (value: string) => Promise<unknown> }) {
   const [value, setValue] = useState(props.value);
   useEffect(() => setValue(props.value), [props.value]);
   const save = () => {
@@ -409,7 +300,7 @@ export function CorrectionsPage() {
   const saved = () => toast('Zapisano poprawkę');
 
   return (
-    <Page title="Poprawki raportów" back="/ksiegowosc">
+    <Page title="Poprawki raportów" back="/wiecej">
       <Field label="Technik">
         <select value={who} onChange={(e) => setWho(e.target.value)}>
           <option value="">Wybierz technika</option>
@@ -556,7 +447,7 @@ export function PaymentsPage() {
     });
 
   return (
-    <Page title="BLIK i przelewy" back="/ksiegowosc">
+    <Page title="BLIK i przelewy" back="/wiecej">
       {Object.keys(data.regions).length > 1 && (
         <label className="region-line region-switch">
           <span>region</span>

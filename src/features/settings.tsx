@@ -1,5 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { VehicleSwitcher } from './trips';
+import { bankPayments, paymentUnchecked } from '../data/accounting';
 import { METHOD_LABEL, methodPackage, PACKAGE_METHODS, type MethodPackages } from '../data/methods';
 import type { TreatmentMethod } from '../data/types';
 import { useEffect, useState, useRef } from 'react';
@@ -103,9 +104,11 @@ export function MorePage() {
         <Row to="/raporty" icon="chart" title="Raporty" sub="Dzień, tydzień, miesiąc, rozliczenie gotówki" />
         <Row to="/archiwum" icon="clipboard" title="Archiwum" sub="Odwołane zlecenia i usunięte regiony" />
         {sync && sync.role === 'owner' && <Row to="/admin" icon="building" title="Panel admina" sub="Wszystkie regiony, raporty firmy, ranking, prefiksy" />}
-        {sync && sync.role === 'owner' && <Row to="/ksiegowosc" icon="receipt" title="Księgowość" sub="Faktury i protokoły, poprawki raportów" />}
+        {sync && sync.role === 'owner' && <Row to="/ksiegowosc" icon="receipt" title="Dokumenty księgowej" sub="Faktury, paragony i protokoły do wystawienia" />}
         {sync && sync.role !== 'owner' && <Row to="/region" icon="building" title={sync.branchName ? `Region: ${sync.branchName}` : 'Region'} sub="Kto jest w regionie, szef, podsumowanie dnia, tygodnia i miesiąca" />}
       </Group>
+      {/* Księgowa ma na głównym ekranie tylko dokumenty; sprawdzanie wpłat i poprawki raportów są tutaj. */}
+      {sync && (sync.role === 'ksiegowosc' || sync.role === 'owner') && <AccountingExtras />}
       <Group title="Aplikacja">
         <Row to="/ustawienia" icon="gear" title="Ustawienia" sub="Imię, premia, zalecenia, treść SMS" />
         {isSyncConfigured && (
@@ -131,6 +134,23 @@ export function MorePage() {
           : 'Wszystkie dane są zapisane wyłącznie na tym urządzeniu. Aplikacja działa bez internetu.'}
       </p>
     </Page>
+  );
+}
+
+/** Księgowość poza dokumentami: BLIK i przelewy do sprawdzenia, poprawki raportów. */
+function AccountingExtras() {
+  const unchecked = useLiveQuery(async () => bankPayments(await visits.all()).filter(paymentUnchecked).length);
+  return (
+    <Group title="Księgowość">
+      <Row
+        to="/ksiegowosc/platnosci"
+        icon="wallet"
+        title="BLIK i przelewy"
+        sub="Wpłaty od klientów do sprawdzenia na koncie"
+        trailing={unchecked ? <Badge tone="warn">Nowe: {unchecked}</Badge> : undefined}
+      />
+      <Row to="/ksiegowosc/poprawki" icon="edit" title="Poprawki raportów" sub="Kwoty zabiegów, koszty i kilometry techników" />
+    </Group>
   );
 }
 

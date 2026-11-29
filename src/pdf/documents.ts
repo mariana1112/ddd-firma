@@ -7,7 +7,7 @@ import { byTechnician, formatPln, PAY_METHODS, periodTitle, type Report } from '
 import { COMPANY_NAME } from '../data/settings';
 import { BUILDINGS, floorText, INVOICES, interviewLines, orderAddress, PAY_NAMES, pestName, priceRange, workSummary } from '../data/texts';
 import { scopeText, visitPrice } from '../data/visit-terms';
-import type { Order, TripKind, Visit } from '../data/types';
+import type { CompanySettings, Order, TripKind, Visit } from '../data/types';
 import { formatDate, formatTerm } from '../lib/dates';
 
 const INK = '#1c1f1d';
@@ -679,6 +679,85 @@ export function orderDocument(order: Order, visits: Visit[], opts: { vatRate: nu
             ...(v.recommendations.length ? [{ text: 'Zalecenia', bold: true, margin: [0, 6, 0, 2] } as Content, { ul: v.recommendations } as Content] : []),
           ];
         }),
+    ],
+  } as TDocumentDefinitions;
+}
+
+/**
+ * Protokół wykonania usługi DDD dla klienta: wykonawca, zleceniodawca, miejsce, wykonane zabiegi (data, technik,
+ * metody, zakres), zalecenia i miejsca na podpisy. Dane z zabiegów; uwagi księgowej dopisane na końcu.
+ */
+export function protocolDocument(order: Order, done: Visit[], company: CompanySettings): TDocumentDefinitions {
+  const code = orderCode(order);
+  const info = (rows: Array<[string, string]>): Content => ({
+    layout: tableLayout,
+    table: { widths: [120, '*'], body: rows.filter(([, v]) => v.trim()).map(([k, v]) => [{ text: k, color: MUTED }, v]) },
+  });
+  const service = order.pest === 'gryzonie' ? 'deratyzacji' : 'dezynsekcji';
+  const sorted = [...done].sort((a, b) => (a.doneOn ?? '').localeCompare(b.doneOn ?? '') || a.seq - b.seq);
+  const flat = order.building === 'blok' ? [order.flatNo.trim() && `lokal ${order.flatNo.trim()}`, floorText(order.floor)].filter(Boolean).join(', ') : '';
+  const contractor = [company.name, company.owner, [company.street, [company.postalCode, company.city].filter(Boolean).join(' ')].filter(Boolean).join(', '), company.nip && `NIP ${company.nip}`, company.phone && `tel. ${company.phone}`]
+    .filter(Boolean)
+    .join('\n');
+  const buyer = order.invoice === 'vat' && order.invoiceName?.trim() ? order.invoiceName.trim() : order.clientName;
+  const buyerAddress = order.invoiceAddress.trim() || [orderAddress(order), order.postalCode].filter(Boolean).join(', ');
+  const unique = (items: string[]) => [...new Set(items.map((s) => s.trim()).filter(Boolean))];
+  const recommendations = unique(sorted.flatMap((v) => v.recommendations));
+  const sealing = unique(sorted.flatMap((v) => v.sealing ?? []));
+  const note = (order.protocolNote ?? '').trim();
+  const last = sorted.at(-1)?.doneOn ?? null;
+
+  return {
+    ...base(`Protokół ${code}`),
+    content: [
+      { text: `Protokół wykonania usługi ${service}`, style: 'title' },
+      { text: `Nr ${code} · ${last ? `data zabiegu ${formatDate(last)}` : ''}${last ? ' · ' : ''}sporządzono ${formatDate(new Date().toISOString())}`, style: 'small', margin: [0, 2, 0, 8] },
+      {
+        columns: [
+          [{ text: 'Wykonawca', style: 'section', margin: [0, 4, 0, 4] }, { text: contractor || COMPANY_NAME }],
+          [
+            { text: 'Zleceniodawca', style: 'section', margin: [0, 4, 0, 4] },
+            { text: [buyer, order.invoice === 'vat' && order.nip.trim() ? `NIP ${order.nip.trim()}` : '', buyerAddress].filter(Boolean).join('\n') || '—' },
+          ],
+        ],
+        columnGap: 18,
+      },
+      { text: 'Miejsce wykonania usługi', style: 'section' },
+      info([
+        ['Adres', [orderAddress(order), order.postalCode].filter(Boolean).join(', ')],
+        ['Obiekt', [BUILDINGS[order.building] ?? '', flat, order.areaM2 ? `${order.areaM2} m²` : ''].filter(Boolean).join(', ')],
+        ['Szkodnik', pestName(order)],
+      ]),
+      { text: 'Wykonane zabiegi', style: 'section' },
+      {
+        layout: tableLayout,
+        table: {
+          headerRows: 1,
+          widths: [46, 58, 80, '*'],
+          body: [
+            [{ text: 'Zabieg', style: 'th' }, { text: 'Data', style: 'th' }, { text: 'Wykonał', style: 'th' }, { text: 'Metody i zakres', style: 'th' }],
+            ...(sorted.length
+              ? sorted.map((v) => [
+                  `${roman(v.seq)}${v.complaintOf ? '\nreklamacja' : ''}`,
+                  formatDate(v.doneOn),
+                  v.technicianName || '—',
+                  [workSummary(v) || methodNames(order).join(', '), scopeText(v.scope) && `zakres: ${scopeText(v.scope)}`].filter(Boolean).join('\n') || '—',
+                ])
+              : [[{ text: 'Brak wykonanych zabiegów', colSpan: 4, color: MUTED }, '', '', '']]),
+          ],
+        },
+      },
+      ...(sealing.length ? [{ text: 'Do uszczelnienia', style: 'section' } as Content, { ul: sealing } as Content] : []),
+      ...(recommendations.length ? [{ text: 'Zalecenia dla klienta', style: 'section' } as Content, { ul: recommendations } as Content] : []),
+      ...(note ? [{ text: 'Uwagi', style: 'section' } as Content, { text: note } as Content] : []),
+      ...(company.protocolFooter.trim() ? [{ text: company.protocolFooter.trim(), style: 'small', margin: [0, 14, 0, 0] } as Content] : []),
+      {
+        columns: [
+          { stack: [{ text: '\n\n\n______________________________' }, { text: 'Wykonawca (podpis)', style: 'small' }] },
+          { stack: [{ text: '\n\n\n______________________________' }, { text: 'Zleceniodawca (podpis)', style: 'small' }], alignment: 'right' },
+        ],
+        margin: [0, 24, 0, 0],
+      },
     ],
   } as TDocumentDefinitions;
 }
