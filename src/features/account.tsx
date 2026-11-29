@@ -707,13 +707,14 @@ function ChooseOrg(props: { userId: string; email: string; name: string; initial
         </div>
       ) : membership?.dataKey ? (
         <>
-          <p className="field-hint">To konto jest w firmie, ale ten telefon nie ma jeszcze klucza firmy. Wpisz kod od admina.</p>
-          {codeForm}
-          {membership.role === 'owner' || showPassphrase ? (
-            <UnlockForm busyLabel="Łączę…" onUnlock={(passphrase) => unlockAndSync(membership, passphrase)} />
+          {/* Konto już jest w firmie: na nowym telefonie wystarczy hasło szyfrowania firmy (bez kodu od admina). */}
+          <p className="field-hint">To konto jest w firmie. Wpisz hasło szyfrowania firmy, żeby połączyć ten telefon.</p>
+          <UnlockForm busyLabel="Łączę…" onUnlock={(passphrase) => unlockAndSync(membership, passphrase)} />
+          {showPassphrase ? (
+            codeForm
           ) : (
             <button type="button" className="link" onClick={() => setShowPassphrase(true)}>
-              Znam hasło firmy
+              Nie znam hasła, mam kod od admina
             </button>
           )}
         </>
@@ -775,6 +776,8 @@ function KeyMissing({ state }: { state: SyncState }) {
   const [membership, setMembership] = useState<Membership | null | undefined>(undefined);
   const [newPassphrase, setNewPassphrase] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Kod od admina tylko jako zapas, gdy ktoś nie zna hasła szyfrowania.
+  const [withCode, setWithCode] = useState(false);
   const account: Account = {
     orgId: state.orgId,
     orgName: state.orgName,
@@ -801,14 +804,6 @@ function KeyMissing({ state }: { state: SyncState }) {
     const wrapped = membership.dataKey;
     return (
       <>
-        <DeviceCodeForm
-          onKey={(key) =>
-            run(async () => {
-              await startEncryptedSync(key, account);
-              toast('Synchronizacja odblokowana');
-            })
-          }
-        />
         <UnlockForm
           busyLabel="Odblokowuję…"
           onUnlock={(passphrase) =>
@@ -818,6 +813,20 @@ function KeyMissing({ state }: { state: SyncState }) {
             })
           }
         />
+        {withCode ? (
+          <DeviceCodeForm
+            onKey={(key) =>
+              run(async () => {
+                await startEncryptedSync(key, account);
+                toast('Synchronizacja odblokowana');
+              })
+            }
+          />
+        ) : (
+          <button type="button" className="link" onClick={() => setWithCode(true)}>
+            Nie znam hasła, mam kod od admina
+          </button>
+        )}
       </>
     );
   }

@@ -302,7 +302,7 @@ function SettingsForm(props: {
   const nipError = company.nip.trim() && !isValidNip(company.nip) ? 'NIP jest niepoprawny' : undefined;
   const accountError = company.bankAccount.trim() && !isValidAccount(company.bankAccount) ? 'Numer konta jest niepoprawny (26 cyfr)' : undefined;
   const [name, setName] = useState(props.name);
-  const [bonus, setBonus] = useState(moneyToInput(props.settings.thirdVisitBonus));
+  const [bonus] = useState(moneyToInput(props.settings.thirdVisitBonus));
   const [next, setNext] = useState(String(props.counter + 1));
   const set = (patch: Partial<AppSettings>) => setS((prev) => ({ ...prev, ...patch }));
   const bonusValue = parseMoney(bonus);
@@ -424,12 +424,7 @@ function SettingsForm(props: {
           <input value={s.bossName} onChange={(e) => set({ bossName: e.target.value })} />
         </Field>
         <div className="form-row">
-          {/* Premię ustala admin dla całej firmy: technik jej tu nie widzi. */}
-          {!props.readOnly && (
-            <Field label="Premia za 3. zabieg (zł)" error={bonusValue === null ? 'Podaj kwotę' : undefined} hint="Dla wszystkich techników.">
-              <input inputMode="decimal" value={bonus} onChange={(e) => setBonus(e.target.value)} />
-            </Field>
-          )}
+          {/* Premia za 3. zabieg wyłączona: premię dla technika ustala się przy zleceniu (krok „Cena”). */}
         </div>
         {!props.readOnly && (
           <Field label="Następny numer zlecenia" hint={`Ostatni nadany: ${orderCode({ number: props.counter, prefix })}. Numer można tylko podnieść; numery nie powtarzają się w całej firmie.`}>

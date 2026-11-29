@@ -8,7 +8,7 @@ import { db, writeTransaction } from './db';
 import { DomainError } from './domain';
 import { normalizePlate, tripKm } from './mileage';
 import { attachments, expenses, orders, visits, trips, type NewRecord } from './repo';
-import { getAppSettings, getProfile, getRegion, getSyncState, nextOrderNumber, ownedBy } from './settings';
+import { getProfile, getRegion, getSyncState, nextOrderNumber, ownedBy } from './settings';
 import { reserveOrderNumber } from './sync/numbers';
 import { EMPTY_INTERVIEW } from './interview';
 import type { ComplaintKind, Order, PayMethod, Visit, PestCategory } from './types';
@@ -196,7 +196,7 @@ export interface FinishInput {
  * doliczaną do zabiegu, podczas którego go umówił.
  */
 export async function finishVisit(id: string, input: FinishInput): Promise<{ next: Visit | null }> {
-  const settings = await getAppSettings();
+
   const profile = await getProfile();
   return writeTransaction([db.orders, db.visits], async () => {
     const visit = await visits.get(id);
@@ -216,7 +216,7 @@ export async function finishVisit(id: string, input: FinishInput): Promise<{ nex
       } else {
         next = await placeVisit(visit.orderId, visit.seq + 1, input.next, { id: profile.userId, name: profile.name });
       }
-      if (visit.seq + 1 === 3) bonus = settings.thirdVisitBonus;
+      // Premia za umówienie trzeciego zabiegu jest wyłączona: premię dla technika ustala się przy zleceniu.
     } else if (input.next.mode === 'technik' && later && input.next.terms) {
       await visits.update(later.id, termsPatch(input.next.terms));
     } else if (input.next.mode === 'technik' && !later) {

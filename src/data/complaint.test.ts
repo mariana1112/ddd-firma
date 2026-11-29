@@ -91,3 +91,23 @@ describe('reklamacja w raportach i kopiowaniu', () => {
     expect(descriptionCopy(done).split('\n')[1]).toBe('Reklamacja: zabieg z rabatem (karaluchy wróciły)');
   });
 });
+
+describe('premia przy zleceniu', () => {
+  it('liczy się wybranemu technikowi w dniu wykonania zabiegu I (także gdy zabieg wykonał ktoś inny)', async () => {
+    const { first, order } = await doneFirst();
+    await db.orders.update(order.id, { bonusAmount: 5000, bonusTechId: 't2', bonusTechName: 'Ania' });
+    const orders = await db.orders.toArray();
+    const all = await visits.all();
+    const month = { kind: 'miesiac' as const, from: '2026-11-01', to: '2026-11-30' };
+    // Raport technika t2: jego premia, choć zabieg I wykonał ktoś inny (nie ma go w jego zabiegach).
+    const forAnia = buildReport(month, { visits: [], orders, expenses: [], trips: [], allVisits: all, bonusTo: 't2' });
+    expect(forAnia.bonus).toBe(5000);
+    expect(forAnia.cashForBoss).toBe(-5000);
+    // Raport innego technika: bez tej premii; raport wszystkich: z premią.
+    expect(buildReport(month, { visits: all, orders, expenses: [], trips: [], allVisits: all, bonusTo: 'inny' }).bonus).toBe(0);
+    expect(buildReport(month, { visits: all, orders, expenses: [], trips: [] }).bonus).toBe(5000);
+    // Zabieg I niewykonany: premii jeszcze nie ma.
+    await visits.update(first.id, { status: 'zaplanowany', doneOn: null });
+    expect(buildReport(month, { visits: await visits.all(), orders, expenses: [], trips: [] }).bonus).toBe(0);
+  });
+});

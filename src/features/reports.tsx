@@ -51,6 +51,8 @@ export function ReportsPage() {
       profile: otherId ? { name: params.get('imie') ?? 'technik', userId: otherId } : profile,
       settings: await getAppSettings(),
       visits: (await visits.all()).filter((v) => everyone || ownedBy(v.technicianId, who, self)),
+      allVisits: await visits.all(),
+      bonusTo: everyone ? null : who,
       orders: await orders.all(),
       expenses: own(await expenses.all()),
       trips: own(await trips.all()),

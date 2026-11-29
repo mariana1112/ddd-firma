@@ -238,6 +238,13 @@ export interface Order extends BaseRecord {
   /** Kod pink: trudny klient lub problematyczne mieszkanie. */
   pink: boolean;
   pinkNote: string;
+  /**
+   * Premia dla technika ustalona przy zleceniu (grosze): liczy się w raporcie wybranego technika w dniu wykonania
+   * zabiegu I i zmniejsza gotówkę dla szefa. Brak: bez premii.
+   */
+  bonusAmount?: number | null;
+  bonusTechId?: string | null;
+  bonusTechName?: string;
   closed: boolean;
   /** Zlecenie odwołane i przeniesione do archiwum: znika z list roboczych, można je przywrócić. */
   archived?: boolean;

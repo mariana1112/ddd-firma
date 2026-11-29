@@ -905,7 +905,8 @@ function FinishSheet(props: {
       {r}
     </label>
   );
-  const [mode, setMode] = useState<NextVisit['mode']>(later ? (later.start ? 'umowiony' : 'technik') : visit.seq === 1 ? 'technik' : 'brak');
+  // Co z kolejnym zabiegiem, technik wybiera sam (nic nie jest zaznaczone z góry); bez wyboru nie da się zakończyć.
+  const [mode, setMode] = useState<NextVisit['mode'] | null>(null);
   const [date, setDate] = useState(later?.start?.slice(0, 10) ?? '');
   const [time, setTime] = useState(later?.start?.slice(11, 16) ?? visit.start?.slice(11, 16) ?? '10:00');
   // Bez wybranej daty: pierwszy proponowany dzień (8–12 dni po wykonaniu).
@@ -915,7 +916,7 @@ function FinishSheet(props: {
   const booked = later?.start ? later : null;
   // Zabieg reklamacyjny nie umawia kolejnego zabiegu (ma numer reklamowanego).
   const complaint = Boolean(visit.complaintOf);
-  const ready = complaint || Boolean(booked) || mode !== 'umowiony' || Boolean(pickedDate && time);
+  const ready = complaint || Boolean(booked) || (mode !== null && (mode !== 'umowiony' || Boolean(pickedDate && time)));
 
   return (
     <Sheet open={props.open} title={`Zakończenie zabiegu ${roman(visit.seq)}`} onClose={props.onClose}>
@@ -959,13 +960,13 @@ function FinishSheet(props: {
           </p>
         ) : (
         <div className="field">
-          <span className="field-label">Zabieg {roman(nextSeq)}</span>
+          <span className="field-label">Zabieg {roman(nextSeq)} (wybierz, wymagane)</span>
           <div className="choice">
             {(
               [
                 ['brak', `Bez zabiegu ${roman(nextSeq)}`],
                 ['technik', 'Klient umówi się później'],
-                ['umowiony', nextSeq === 3 ? `Umawiam teraz (+${moneyToInput(settings.thirdVisitBonus)} zł premii)` : 'Umawiam teraz'],
+                ['umowiony', 'Umawiam teraz'],
               ] as Array<[NextVisit['mode'], string]>
             ).map(([value, label]) => (
               <button key={value} type="button" className={mode === value ? 'choice-item active' : 'choice-item'} onClick={() => setMode(value)}>
@@ -999,6 +1000,7 @@ function FinishSheet(props: {
             </Field>
           </div>
         )}
+        {!ready && mode === null && <p className="field-message">Wybierz, co z zabiegiem {roman(nextSeq)}: bez zabiegu, klient umówi się później albo umawiasz teraz.</p>}
         <button
           type="button"
           className="btn btn-primary btn-block"
@@ -1011,7 +1013,7 @@ function FinishSheet(props: {
               ? { mode: 'brak' }
               : booked
               ? { mode: 'umowiony', start: booked.start!, durationMin: booked.durationMin || visit.durationMin }
-              : mode === 'umowiony' ? { mode, start: `${pickedDate}T${time}`, durationMin: visit.durationMin, terms: t } : mode === 'technik' ? { mode, terms: t } : { mode };
+              : mode === 'umowiony' ? { mode, start: `${pickedDate}T${time}`, durationMin: visit.durationMin, terms: t } : mode === 'technik' ? { mode, terms: t } : { mode: 'brak' };
             await props.onFinish({ recommendations, next, doneOn });
             setBusy(false);
           }}

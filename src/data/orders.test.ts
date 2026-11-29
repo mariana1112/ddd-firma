@@ -62,7 +62,7 @@ describe('zlecenia', () => {
     expect(order.ownerName).toBe('Maurycy');
   });
 
-  it('zakończenie zabiegu zapisuje płatność, a technik umawiający trzeci zabieg dostaje premię', async () => {
+  it('zakończenie zabiegu zapisuje płatność, a umówienie trzeciego zabiegu nie daje już premii', async () => {
     const { order, visits: [first] } = await createOrder(draft(), { start: '2026-11-10T10:00', durationMin: 60 }, null);
     await startVisit(first.id);
     const { next: second } = await finishVisit(first.id, {
@@ -90,7 +90,8 @@ describe('zlecenia', () => {
       next: { mode: 'umowiony', start: '2026-12-01T09:00', durationMin: 60 },
     });
     expect(third?.seq).toBe(3);
-    expect((await visits.get(second!.id))?.bonus).toBe(DEFAULT_APP.thirdVisitBonus);
+    // Premia za umówienie trzeciego zabiegu jest wyłączona (premię ustala się przy zleceniu).
+    expect((await visits.get(second!.id))?.bonus).toBe(0);
     expect((await orderVisits(order.id)).map((v) => v.status)).toEqual(['wykonany', 'wykonany', 'zaplanowany']);
   });
 

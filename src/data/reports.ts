@@ -97,7 +97,16 @@ export interface Report {
 
 export function buildReport(
   period: Period,
-  data: { visits: Visit[]; orders: Order[]; expenses: Expense[]; trips: Trip[] },
+  data: {
+    visits: Visit[];
+    orders: Order[];
+    expenses: Expense[];
+    trips: Trip[];
+    /** Wszystkie zabiegi (premia zlecenia zależy od zabiegu I, który mógł wykonać ktoś inny). Brak: visits. */
+    allVisits?: Visit[];
+    /** Raport jednego technika: tylko jego premie ze zleceń. Brak (null): premie wszystkich. */
+    bonusTo?: string | null;
+  },
 ): Report {
   const orderById = new Map(data.orders.map((o) => [o.id, o]));
   const done = data.visits
@@ -122,7 +131,9 @@ export function buildReport(
     dayMap.set(v.doneOn!, day);
   }
   const costs = expenses.reduce((s, e) => s + e.amount, 0);
-  const bonus = done.reduce((s, v) => s + v.bonus, 0);
+  // Premie: dawne przy zabiegu (np. za trzeci zabieg) i premie ustalone przy zleceniu (w dniu wykonania zabiegu I).
+  const orderBonus = orderBonuses(data.orders, data.allVisits ?? data.visits, data.bonusTo ?? null).filter((b) => inPeriod(b.date, period));
+  const bonus = done.reduce((s, v) => s + v.bonus, 0) + orderBonus.reduce((s, b) => s + b.amount, 0);
   const turnover = byMethod.gotowka + byMethod.blik + byMethod.przelew;
 
   const activeDates = [...dayMap.keys(), ...expenses.map((e) => e.date)].sort();
@@ -151,6 +162,21 @@ export function buildReport(
     km,
     unpaid,
   };
+}
+
+/**
+ * Premie ustalone przy zleceniach: kwota, technik i dzień wykonania zabiegu I (bez wykonanego zabiegu I premii nie ma).
+ * Dla raportu jednego technika tylko jego premie.
+ */
+export function orderBonuses(orders: Order[], visits: Visit[], technicianId: string | null): Array<{ order: Order; amount: number; date: string }> {
+  const out: Array<{ order: Order; amount: number; date: string }> = [];
+  for (const order of orders) {
+    if (!order.bonusAmount || order.bonusAmount <= 0 || order.regionDeleted || order.deletedAt) continue;
+    if (technicianId && order.bonusTechId !== technicianId) continue;
+    const first = visits.find((v) => v.orderId === order.id && v.seq === 1 && !v.complaintOf && v.status === 'wykonany' && !v.deletedAt);
+    if (first?.doneOn) out.push({ order, amount: order.bonusAmount, date: first.doneOn });
+  }
+  return out;
 }
 
 // ---------- Tekst rozliczenia ----------

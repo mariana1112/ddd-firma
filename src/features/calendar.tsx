@@ -299,26 +299,8 @@ export default function CalendarPage() {
     });
   }, [rows]);
   const allEvents = useMemo(() => [...events, ...customEvents], [events, customEvents]);
-  // Godziny siatki: zwykle 7–20 w tygodniu (6–22 w dniu), ale rozszerzone, gdy jest zabieg wcześniej albo później
-  // (np. wieczorem o 20:30 czy do 23:00), żeby żaden zabieg nie wypadł poza siatkę.
-  const hours = useMemo(() => {
-    let min = 24;
-    let max = 0;
-    // Tylko zabiegi oglądanego okresu (dzień albo tydzień): jeden nocny zabieg nie rozciąga wszystkich tygodni.
-    for (const e of events) {
-      if (head.from && (e.start.slice(0, 10) < head.from || e.start.slice(0, 10) >= head.to)) continue;
-      const s0 = Number(e.start.slice(11, 13)) + Number(e.start.slice(14, 16)) / 60;
-      const endDay = e.end.slice(0, 10) !== e.start.slice(0, 10);
-      const e1 = endDay ? 24 : Number(e.end.slice(11, 13)) + Number(e.end.slice(14, 16)) / 60;
-      min = Math.min(min, Math.floor(s0));
-      max = Math.max(max, Math.ceil(e1));
-    }
-    const hh = (h: number) => `${String(h).padStart(2, '0')}:00:00`;
-    return {
-      week: { min: hh(Math.min(7, min)), max: hh(Math.min(24, Math.max(20, max))) },
-      day: { min: hh(Math.min(6, min)), max: hh(Math.min(24, Math.max(22, max))) },
-    };
-  }, [events, head.from, head.to]);
+  // Godziny siatki do 21:00 (zabiegi wieczorne do 21 są widoczne): tydzień od 7, dzień od 6.
+  const hours = { week: { min: '07:00:00', max: '21:00:00' }, day: { min: '06:00:00', max: '21:00:00' } };
   // Dni z zabiegiem pilnym albo z problemem u księgowej: czerwona kropka przy numerze dnia w miesiącu.
   const alertDays = useMemo(() => {
     const set = new Set<string>();
