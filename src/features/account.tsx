@@ -1227,11 +1227,12 @@ export function BranchesPage() {
                   const active = local.visits.filter((v) => mine(v.technicianId) && v.status === 'zaplanowany').length;
                   return (
                     <div key={m.userId} className="member">
+                      {/* Raport i utarg innych techników widzi tylko admin; technik tylko swoje. */}
                       <Row
-                        to={`/raporty?technik=${m.userId}&imie=${encodeURIComponent(m.displayName || 'technik')}`}
+                        to={owner || m.userId === state.userId ? `/raporty?technik=${m.userId}&imie=${encodeURIComponent(m.displayName || 'technik')}` : undefined}
                         icon="users"
                         title={`${m.displayName || 'Bez imienia'}${m.userId === state.userId ? ' (Ty)' : ''}${m.role === 'owner' ? ' · szef' : ''}`}
-                        sub={`Zlecenia: ${own.length} · do zrobienia: ${active} · tydzień: ${formatPln(turnover)}`}
+                        sub={owner || m.userId === state.userId ? `Zlecenia: ${own.length} · do zrobienia: ${active} · tydzień: ${formatPln(turnover)}` : undefined}
                       />
                       {owner && view.branches.length > 1 && (
                         <label className="member-move">

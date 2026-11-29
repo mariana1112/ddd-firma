@@ -29,10 +29,10 @@ export function ReportsPage() {
     return kind === 'dzien' || kind === 'tydzien' ? periodOf(kind, date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : todayWarsaw()) : periodOf('tydzien', todayWarsaw());
   });
   const [busy, setBusy] = useState(false);
-  const otherId = params.get('technik');
+  const askedId = params.get('technik');
   // Admin widzi domyślnie zabiegi wszystkich techników (w panelu: wybranego regionu albo firmy); technik tylko swoje.
   const inPanel = useContext(ScopeBannerContext) !== null;
-  // Null: domyślnie admin i księgowa widzą wszystkich, technik swoje (może przełączyć na cały region).
+  // Null: domyślnie admin i księgowa widzą wszystkich (mogą przełączyć na swoje); technik zawsze tylko swoje.
   const [onlyMine, setOnlyMine] = useState<boolean | null>(null);
   const data = useLiveQuery(async () => {
     const profile = await getProfile();
@@ -40,13 +40,15 @@ export function ReportsPage() {
     // Admin i księgowa widzą domyślnie wszystkich techników.
     const owner = state?.role === 'owner' || state?.role === 'ksiegowosc';
     const mine = onlyMine ?? !owner;
-    // Technik też może zrobić raport całego regionu (z podziałem na techników po inicjałach).
-    const everyone = !otherId && Boolean(state) && (inPanel || !mine);
+    // Raport innego technika (link z listy techników) i raport całego regionu: tylko admin i księgowa.
+    const otherId = askedId && (owner || inPanel || askedId === profile.userId) ? askedId : null;
+    const everyone = !otherId && Boolean(state) && (inPanel || (owner && !mine));
     const who = otherId ?? profile.userId;
     const self = !otherId || otherId === profile.userId;
     const own = <T extends { ownerId?: string | null }>(list: T[]) => (everyone ? list : list.filter((x) => ownedBy(x.ownerId, who, self)));
     return {
       owner,
+      otherId,
       synced: Boolean(state),
       everyone,
       regionName: state?.branchName ?? '',
@@ -62,7 +64,7 @@ export function ReportsPage() {
       expenses: own(await expenses.all()),
       trips: own(await trips.all()),
     };
-  }, [otherId, onlyMine, inPanel]);
+  }, [askedId, onlyMine, inPanel]);
 
   const [withKm, setWithKm] = useReportKm();
 
@@ -92,22 +94,15 @@ export function ReportsPage() {
   };
 
   return (
-    <Page title={otherId ? `Raport: ${data.profile.name}` : 'Raporty'} back={otherId ? '/oddzialy' : undefined}>
-      {data.synced && !otherId && !inPanel && (
+    <Page title={data.otherId ? `Raport: ${data.profile.name}` : 'Raporty'} back={data.otherId ? '/oddzialy' : undefined}>
+      {data.synced && data.owner && !data.otherId && !inPanel && (
         <Chips
           value={data.everyone ? 'wszyscy' : 'moje'}
           onChange={(v: string) => setOnlyMine(v === 'moje')}
-          options={
-            data.owner
-              ? [
-                  { value: 'wszyscy', label: 'Wszyscy technicy' },
-                  { value: 'moje', label: 'Tylko moje' },
-                ]
-              : [
-                  { value: 'moje', label: 'Mój raport' },
-                  { value: 'wszyscy', label: 'Cały region' },
-                ]
-          }
+          options={[
+            { value: 'wszyscy', label: 'Wszyscy technicy' },
+            { value: 'moje', label: 'Tylko moje' },
+          ]}
         />
       )}
       {data.everyone && shares.length > 0 && (

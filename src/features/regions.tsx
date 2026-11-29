@@ -246,6 +246,8 @@ export function RegionPage() {
         ))}
       </Group>
 
+      {/* Obrót i gotówka całego regionu: tylko admin i księgowa (technik widzi swój raport). */}
+      {(state.role === 'owner' || state.role === 'ksiegowosc') && (
       <Group title="Podsumowanie regionu">
         <div className="group-pad form">
           <div className="chips" role="group" aria-label="Okres">
@@ -284,6 +286,7 @@ export function RegionPage() {
           <p className="field-hint">Cały region: wszyscy technicy z tego regionu.</p>
         </div>
       </Group>
+      )}
 
       <RegionSwitcher state={state} />
     </Page>
