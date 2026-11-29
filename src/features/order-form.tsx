@@ -10,7 +10,7 @@ import { WeekPeek } from './week-preview';
 import { dayOff, eventBusy, listEvents } from '../data/events';
 import { createOrder, orderVisits, type OrderDraft } from '../data/orders';
 import { orders, visits } from '../data/repo';
-import { getAppSettings, getCompany, getProfile, getSyncState, getVehicle } from '../data/settings';
+import { getAppSettings, getCompany, getProfile, getVehicle } from '../data/settings';
 import { BUILDINGS, INVOICES, PESTS, orderAddress, priceRange, PINK_PLACEHOLDER } from '../data/texts';
 import type { BuildingType, InvoiceType, Order, PestCategory, ScopeKind, TreatmentMethod, Visit } from '../data/types';
 import { METHOD_LABEL, METHODS, orderMethods } from '../data/methods';
@@ -51,10 +51,6 @@ interface FormState {
   secondTime: string;
   priceMin: string;
   priceMax: string;
-  /** Premia dla technika (zł) i komu: liczy się w jego raporcie po wykonaniu zabiegu I. */
-  bonus: string;
-  bonusTechId: string | null;
-  bonusTechName: string;
   invoice: InvoiceType;
   clientName: string;
   email: string;
@@ -104,9 +100,6 @@ const EMPTY: FormState = {
   secondTime: '10:00',
   priceMin: '',
   priceMax: '',
-  bonus: '',
-  bonusTechId: null,
-  bonusTechName: '',
   invoice: 'brak',
   clientName: '',
   email: '',
@@ -180,9 +173,6 @@ function fromOrder(order: Order): FormState {
     area: order.areaM2 != null ? String(order.areaM2) : '',
     priceMin: order.priceMin != null ? moneyToInput(order.priceMin) : '',
     priceMax: order.priceMax != null ? moneyToInput(order.priceMax) : '',
-    bonus: order.bonusAmount ? moneyToInput(order.bonusAmount) : '',
-    bonusTechId: order.bonusTechId ?? null,
-    bonusTechName: order.bonusTechName ?? '',
     invoice: order.invoice,
     clientName: order.clientName,
     email: order.email,
@@ -222,9 +212,6 @@ function toDraft(s: FormState): OrderDraft {
     areaM2: s.area.trim() ? Number(s.area.replace(',', '.')) : null,
     priceMin: s.priceMin.trim() ? parseMoney(s.priceMin) : null,
     priceMax: s.priceMax.trim() ? parseMoney(s.priceMax) : null,
-    bonusAmount: s.bonus.trim() ? parseMoney(s.bonus) : null,
-    bonusTechId: s.bonus.trim() ? s.bonusTechId : null,
-    bonusTechName: s.bonus.trim() ? s.bonusTechName : '',
     invoice: s.invoice,
     clientName: s.clientName.trim(),
     email: s.email.trim(),
@@ -307,8 +294,6 @@ function validate(step: StepId, s: FormState): Errors {
     else if (parseMoney(s.priceMax) === null) e.priceMax = 'Podaj kwotę, np. 350';
     const [min, max] = [parseMoney(s.priceMin), parseMoney(s.priceMax)];
     if (min !== null && max !== null && max < min) e.priceMax = 'Górna granica jest niższa niż dolna';
-    if (s.bonus.trim() && (parseMoney(s.bonus) === null || (parseMoney(s.bonus) ?? 0) <= 0)) e.bonus = 'Podaj kwotę premii, np. 50';
-    else if (s.bonus.trim() && !s.bonusTechName.trim()) e.bonus = 'Wybierz technika, który dostanie premię';
   }
   if (step === 'telefon') {
     if (!s.phone1.trim()) e.phone1 = 'Podaj numer telefonu';
@@ -687,62 +672,6 @@ function CalendarPeek(props: { state: FormState; set: (patch: Partial<FormState>
       backLabel="Wróć do nowego zlecenia"
       stay
     />
-  );
-}
-
-/**
- * Premia dla technika przy zleceniu (opcjonalna): kwota i komu, gdy w regionie jest kilku techników. Liczy się w
- * raporcie wybranego technika w dniu wykonania zabiegu I i zmniejsza gotówkę dla szefa.
- */
-function BonusField(props: { state: FormState; set: (patch: Partial<FormState>) => void; error?: string }) {
-  const { state, set } = props;
-  const people = useLiveQuery(async () => {
-    const me = await getProfile();
-    const self = { id: me.userId, name: me.name || 'Ja' };
-    const sync = await getSyncState();
-    if (!sync) return [self];
-    try {
-      const api = await import('../data/sync/supabase');
-      const [list, pairs] = await Promise.all([api.listMembers(sync.orgId), api.listMemberBranches(sync.orgId).catch(() => [])]);
-      const region = sync.branchId;
-      const inRegion = (m: { userId: string; branchId?: string | null }) => !region || m.branchId === region || pairs.some((a: { userId: string; branchId: string }) => a.userId === m.userId && a.branchId === region);
-      const techs = (list as Array<{ userId: string; displayName?: string; email?: string; approved?: boolean; suspended?: boolean; role?: string; branchId?: string | null }>)
-        .filter((m) => m.approved && !m.suspended && m.role !== 'ksiegowosc' && inRegion(m))
-        .map((m) => ({ id: m.userId, name: m.displayName || m.email || 'Technik' }));
-      return techs.length ? techs : [self];
-    } catch {
-      return [self];
-    }
-  }, []);
-  const list = people ?? [];
-  // Jeden technik (albo brak internetu): premia od razu dla niego.
-  useEffect(() => {
-    if (state.bonus.trim() && !state.bonusTechName && list.length === 1) set({ bonusTechId: list[0].id, bonusTechName: list[0].name });
-  }, [state.bonus, state.bonusTechName, list.length]);
-  return (
-    <>
-      <Field label="Premia dla technika (zł, opcjonalnie)" error={props.error} hint="Liczy się w raporcie technika po wykonaniu zabiegu I.">
-        <input value={state.bonus} placeholder="Np. 50" onChange={(e) => set({ bonus: e.target.value })} inputMode="decimal" autoComplete="off" />
-      </Field>
-      {state.bonus.trim() && list.length > 1 && (
-        <div className="field">
-          <span className="field-label">Komu premia?</span>
-          <div className="choice">
-            {list.map((p) => (
-              <button
-                key={p.id ?? p.name}
-                type="button"
-                className={state.bonusTechId === p.id ? 'choice-item active' : 'choice-item'}
-                aria-pressed={state.bonusTechId === p.id}
-                onClick={() => set({ bonusTechId: p.id, bonusTechName: p.name })}
-              >
-                {p.name}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-    </>
   );
 }
 
@@ -1188,7 +1117,6 @@ function Steps(props: { state: FormState; set: (patch: Partial<FormState>) => vo
               <input value={s.priceMax} onChange={(e) => set({ priceMax: e.target.value })} inputMode="decimal" autoComplete="off" />
             </Field>
           </div>
-          <BonusField state={s} set={set} error={errors.bonus} />
           <Choice
             label="Faktura"
             value={s.invoice}
@@ -1267,7 +1195,6 @@ function Steps(props: { state: FormState; set: (patch: Partial<FormState>) => vo
           <Info label="Termin">{formatTerm(`${s.date}T${s.time}`)}</Info>
           <Info label="Co pryskamy">{scopeText(formTerms(s).scope)}</Info>
           {price && <Info label="Widełki">{price.gross ? `${price.net}\n${price.gross}` : price.net}</Info>}
-          {draft.bonusAmount ? <Info label="Premia">{`${moneyToInput(draft.bonusAmount)} zł dla ${draft.bonusTechName || 'technika'} (po zabiegu I)`}</Info> : null}
           <Info label="Dokument">{INVOICES[draft.invoice]}</Info>
           {draft.invoice === 'paragon' && <Info label="Paragon na e-mail">{draft.email}</Info>}
           {draft.invoice === 'vat' && <Info label="Do faktury">{[(draft.invoiceName ?? '').trim(), `NIP ${draft.nip}`, draft.email.trim()].filter(Boolean).join('\n')}</Info>}
