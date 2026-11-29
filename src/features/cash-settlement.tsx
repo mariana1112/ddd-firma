@@ -7,7 +7,7 @@ import { moneyToInput, parseMoney } from '../lib/money';
 import { useFeedback } from '../ui/feedback';
 import { Icon } from '../ui/icons';
 import { useOnce } from '../ui/once';
-import { Field, Group, Sheet } from '../ui/kit';
+import { Collapsible, Field, Sheet } from '../ui/kit';
 
 type ReportData = { visits: Visit[]; orders: Order[]; expenses: Expense[]; trips: Trip[]; allVisits?: Visit[]; bonusTo?: string | null };
 
@@ -56,8 +56,15 @@ export function CashSettlement(props: {
       toast(props.boss ? `Zapisano odbiór ${formatPln(amountValue)}` : `Zapisano odbiór ${formatPln(amountValue)}. Czeka na potwierdzenie szefa.`);
     });
 
+  // Zwinięte: w nagłówku tylko reszta do odebrania i odbiory czekające na potwierdzenie.
+  const summary = [
+    c.remaining > 0 ? `do odebrania ${formatPln(c.remaining)}` : 'wszystko odebrane',
+    c.unconfirmed > 0 ? `${c.unconfirmed} do potwierdzenia` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
   return (
-    <Group title="Rozliczenie gotówki">
+    <Collapsible title="Rozliczenie gotówki" summary={summary}>
       <div className="cash-rows">
         {c.carryIn !== 0 && (
           <div className="cash-row">
@@ -156,6 +163,6 @@ export function CashSettlement(props: {
           </div>
         )}
       </Sheet>
-    </Group>
+    </Collapsible>
   );
 }

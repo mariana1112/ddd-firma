@@ -5035,3 +5035,9 @@ dialog.pdf-preview::backdrop {
 .cash-row-remaining .cash-amount {
   color: var(--warn);
 }
+/* Rozliczenie gotówki w sekcji zwijanej: wiersze od krawędzi do krawędzi, jak w zwykłej grupie */
+.collapsible-body > .cash-rows {
+  margin: 0 -16px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
