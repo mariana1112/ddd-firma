@@ -4979,3 +4979,13 @@ dialog.pdf-preview:not([open]) {
 dialog.pdf-preview::backdrop {
   background: rgb(0 0 0 / 50%);
 }
+
+/* Reklamacja w kalendarzu: fioletowy znaczek „R” i etykieta na liście, także po wykonaniu zabiegu */
+.cal-mark.cal-mark-complaint {
+  background: var(--complaint);
+  color: #fff;
+}
+.agenda-tag.agenda-complaint {
+  background: color-mix(in srgb, var(--complaint) 22%, transparent);
+  color: var(--complaint);
+}

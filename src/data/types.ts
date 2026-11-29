@@ -163,6 +163,14 @@ export interface Payment extends BaseRecord {
   amount: number;
   method: PaymentMethod;
   note: string;
+  /** Odbiór gotówki (jobId = odbior-gotowki): technik, od którego szef odebrał gotówkę. */
+  ownerId?: string | null;
+  ownerName?: string;
+  /** Kto odebrał gotówkę (np. Piotrek). */
+  receivedBy?: string;
+  /** Potwierdzenie szefa: kiedy i kto. Brak: czeka na potwierdzenie. */
+  confirmedAt?: string | null;
+  confirmedBy?: string;
 }
 
 export interface Expense extends BaseRecord {

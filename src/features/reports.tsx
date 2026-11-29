@@ -1,4 +1,4 @@
-import { visitCode } from '../data/codes';
+import { visitLabel } from '../data/codes';
 import { useReportKm } from '../lib/report-prefs';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useContext, useState } from 'react';
@@ -159,7 +159,7 @@ export function ReportsPage() {
                 key={visit.id}
                 to={`/zabieg/${visit.id}`}
                 icon="alert"
-                title={order ? visitCode(order, visit.seq) : 'Zabieg'}
+                title={order ? visitLabel(order, visit) : 'Zabieg'}
                 sub={[formatDate(visit.doneOn), order && orderAddress(order), visit.technicianName].filter(Boolean).join(' · ')}
                 trailing={<Badge tone="danger">Uzupełnij</Badge>}
               />
@@ -188,7 +188,7 @@ export function ReportsPage() {
           <Row
             key={visit.id}
             to={`/zabieg/${visit.id}`}
-            title={order ? `${visitCode(order, visit.seq)} ${order.clientName}` : 'Zabieg'}
+            title={order ? `${visitLabel(order, visit)} ${order.clientName}` : 'Zabieg'}
             lead={data.everyone ? <span className="initials" title={visit.technicianName}>{initials(visit.technicianName)}</span> : undefined}
             meta={data.everyone ? firstName(visit.technicianName) || undefined : undefined}
             sub={order ? `${formatDate(visit.doneOn)} · ${orderAddress(order)} · ${pestName(order)}` : formatDate(visit.doneOn)}

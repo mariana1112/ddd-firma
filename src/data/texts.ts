@@ -3,7 +3,7 @@ import { methodOf, methodNames } from './methods';
 import { withCountryCode } from '../lib/validators';
 import { formatAccount } from './card';
 import { formatDate, formatTerm, formatTime } from '../lib/dates';
-import { orderCode, roman, visitCode } from './codes';
+import { complaintText, orderCode, roman, visitCode, visitLabel } from './codes';
 import { normalizeInterview } from './interview';
 import type { AppSettings } from './settings';
 import type { BuildingType, InvoiceType, Order, PayMethod, PestCategory, Visit } from './types';
@@ -285,13 +285,15 @@ export function interviewLines(raw: Visit['interview']): string[] {
  * (imię i nazwisko, e-mail).
  */
 export function descriptionCopy(
-  visit: Pick<Visit, 'amount' | 'payMethod' | 'interview'>,
+  visit: Pick<Visit, 'amount' | 'payMethod' | 'interview'> & Partial<Pick<Visit, 'complaintOf' | 'complaintKind' | 'complaintNote'>>,
   order?: Pick<Order, 'invoice' | 'invoiceName' | 'nip' | 'invoiceAddress' | 'clientName' | 'email' | 'protocol' | 'street' | 'houseNo' | 'flatNo' | 'building' | 'city' | 'postalCode'>,
 ): string {
   const i = normalizeInterview(visit.interview);
   const pay = visit.amount ? `${zl(visit.amount)} zł${visit.payMethod ? ` ${visit.payMethod === 'blik' ? 'BLIK' : PAY_NAMES[visit.payMethod].toLowerCase()}` : ''}` : 'bez płatności';
   const lines = [`Opis: ${pay} - ${i.situation.trim().replace(/\n+/g, '; ')}`];
-  if (!order) return lines[0];
+  // Reklamacja: co zostało wybrane (zabieg gratis, zwrot, rabat, inne) i opis.
+  if (complaintText(visit)) lines.push(complaintText(visit).replace(/^r/, 'R'));
+  if (!order) return lines.join('\n');
   const email = order.email.trim();
   const address = order.invoiceAddress.trim() || [orderAddress(order), order.postalCode.trim()].filter(Boolean).join(', ');
   const join = (parts: Array<string | false | undefined>) => parts.filter(Boolean).join(', ');
@@ -345,7 +347,8 @@ export function centralExport(order: Order, visit: Visit, all: Visit[]): string 
   const total = Math.max(all.length, visit.seq);
   const access = accessDetails(order);
   const lines = [
-    `Zlecenie ${visitCode(order, visit.seq)}, zabieg ${roman(visit.seq)} z ${total}`,
+    `Zlecenie ${visitLabel(order, visit)}, zabieg ${roman(visit.seq)} z ${total}`,
+    complaintText(visit) && complaintText(visit).replace(/^r/, 'R'),
     `Data: ${workHours(visit).multiDay ? workHours(visit).text : [formatDate(visit.doneOn ?? visit.start), workHours(visit).text].filter(Boolean).join(', ')}`,
     visit.technicianName && `Technik: ${visit.technicianName}`,
     `Adres: ${orderAddress(order)}${order.postalCode ? ` (${order.postalCode})` : ''}, ${BUILDINGS[order.building].toLowerCase()}${access ? `, ${access}` : ''}`,

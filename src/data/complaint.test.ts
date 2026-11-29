@@ -74,3 +74,20 @@ describe('zmiana numeru zabiegu', () => {
     expect((await visits.get(second.id))?.seq).toBe(3);
   });
 });
+
+describe('reklamacja w raportach i kopiowaniu', () => {
+  it('raport tekstowy i opis do skopiowania mówią, że to reklamacja i co wybrano', async () => {
+    const { complaintText } = await import('./codes');
+    const { reportText } = await import('./reports');
+    const { descriptionCopy } = await import('./texts');
+    const { first } = await doneFirst();
+    const r = await createComplaint(first.id, { kind: 'rabat', note: 'karaluchy wróciły', price: 15000, start: '2026-11-12T10:00' });
+    await visits.update(r.id, { status: 'wykonany', doneOn: '2026-11-12', payMethod: 'gotowka', amount: 15000 });
+    const done = (await visits.get(r.id))!;
+    expect(complaintText(done)).toBe('reklamacja: zabieg z rabatem (karaluchy wróciły)');
+    expect(complaintText(first)).toBe('');
+    const report = buildReport({ kind: 'dzien', from: '2026-11-12', to: '2026-11-12' }, { visits: await visits.all(), orders: await db.orders.toArray(), expenses: [], trips: [] });
+    expect(reportText(report, { technician: 'Maurycy', bossGenitive: 'Piotrka' })).toContain('150 zł (reklamacja: zabieg z rabatem (karaluchy wróciły))');
+    expect(descriptionCopy(done).split('\n')[1]).toBe('Reklamacja: zabieg z rabatem (karaluchy wróciły)');
+  });
+});

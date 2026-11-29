@@ -1,4 +1,4 @@
-import { orderCode, roman, visitCode } from '../data/codes';
+import { complaintText, orderCode, roman, visitCode, visitLabel } from '../data/codes';
 import { methodNames } from '../data/methods';
 // Dokumenty PDF jako czyste funkcje: dane wchodzą, definicja pdfmake wychodzi.
 import type { Content, TableCell, TDocumentDefinitions } from 'pdfmake/interfaces';
@@ -103,8 +103,8 @@ export function reportDocument(report: Report, names: { technician: string; boss
               ['Data', 'Nr', 'Adres i szkodnik', 'Klient', 'Forma', 'Kwota'].map((t, i) => (i === 5 ? right(t, { style: 'th' }) : { text: t, style: 'th' })),
               ...report.visits.map(({ visit, order }) => [
                 formatDate(visit.doneOn),
-                order ? visitCode(order, visit.seq) : '—',
-                order ? `${orderAddress(order)}\n${pestName(order)}, zabieg ${roman(visit.seq)}` : '—',
+                order ? visitLabel(order, visit) : '—',
+                order ? `${orderAddress(order)}\n${pestName(order)}, zabieg ${roman(visit.seq)}${complaintText(visit) ? `\n${complaintText(visit).replace(/^r/, 'R')}` : ''}` : '—',
                 order?.clientName ?? '—',
                 visit.payMethod ? PAY_NAMES[visit.payMethod] : '—',
                 right(visit.amount ? formatPln(visit.amount) : '—'),
@@ -673,7 +673,7 @@ export function orderDocument(order: Order, visits: Visit[], opts: { vatRate: nu
           ];
           const interview = interviewLines(v.interview);
           return [
-            { text: `Zabieg ${roman(v.seq)} · ${visitCode(order, v.seq)}`, style: 'section' },
+            { text: `Zabieg ${roman(v.seq)} · ${visitLabel(order, v)}`, style: 'section' },
             info(rows),
             ...(interview.length ? [{ text: 'Wywiad', bold: true, margin: [0, 6, 0, 2] } as Content, { ul: interview } as Content] : []),
             ...(v.recommendations.length ? [{ text: 'Zalecenia', bold: true, margin: [0, 6, 0, 2] } as Content, { ul: v.recommendations } as Content] : []),

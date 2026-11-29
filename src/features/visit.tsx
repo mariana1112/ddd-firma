@@ -6,12 +6,13 @@ import { withCountryCode } from '../lib/validators';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
-import { COMPLAINT_NAMES, cancelVisit, createComplaint, defaultDoneOn, renumberVisit, finishVisit, nextVisitSeq, normalizeInterview, orderVisits, restoreVisit, revertStartedVisit, scheduleNextVisit, startVisit, type NextVisit } from '../data/orders';
+import { archiveOrder, deleteOrder, COMPLAINT_NAMES, cancelVisit, createComplaint, defaultDoneOn, renumberVisit, finishVisit, nextVisitSeq, normalizeInterview, orderVisits, restoreVisit, revertStartedVisit, scheduleNextVisit, startVisit, type NextVisit } from '../data/orders';
 import { googleCalendarUrl } from '../data/calendar';
 import { ScheduleNext } from './orders';
 import { addressMissing, dayPositions, paymentMissing } from '../data/order-list';
 import { orders, visits } from '../data/repo';
-import { getAppSettings, getCompany, type AppSettings } from '../data/settings';
+import { getAppSettings, getCompany, getUiSyncState, type AppSettings } from '../data/settings';
+import { restoreRecord } from '../data/domain';
 import { formatAccount } from '../data/card';
 import { formatPln } from '../data/reports';
 import { VAT_RATE } from '../data/settings';
@@ -259,13 +260,15 @@ function DescriptionForm({ order, visit, onDone }: { order: Order; visit: Visit;
 const payWord = (m: PayMethod) => (m === 'blik' ? 'BLIK' : PAY_NAMES[m].toLowerCase());
 
 function PayCard({ visit, order, onOpen }: { visit: Visit; order: Order; onOpen: () => void }) {
-  const paid = Boolean(visit.payMethod && visit.amount);
+  // Zabieg gratis (reklamacja): klient nie płaci, karta otwiera tylko dokumenty.
+  const free = visit.complaintKind === 'gratis';
+  const paid = free || Boolean(visit.payMethod && visit.amount);
   const docs = [order.invoice !== 'brak' && INVOICES[order.invoice], order.protocol && 'Protokół'].filter(Boolean).join(', ');
   return (
     <button type="button" className={paid ? 'pay-card pay-card-paid' : 'pay-card'} onClick={onOpen}>
       <Icon name={paid ? 'check' : 'wallet'} size={22} />
       <span className="pay-card-text">
-        <strong>{paid ? `Zapłacono ${formatPln(visit.amount!)}, ${payWord(visit.payMethod!)}` : 'Klient płaci od razu?'}</strong>
+        <strong>{free ? 'Zabieg gratis: bez płatności' : paid ? `Zapłacono ${formatPln(visit.amount!)}, ${payWord(visit.payMethod!)}` : 'Klient płaci od razu?'}</strong>
         <span>{paid ? docs || 'Bez faktury i protokołu' : 'Kwota, forma płatności, protokół, faktura'}</span>
       </span>
       <span className={paid ? 'btn btn-sm' : 'btn btn-sm btn-primary'}>{paid ? 'Zmień' : 'Przyjmij'}</span>
@@ -305,10 +308,18 @@ function PaySheet(props: {
   const [text, setText] = useState(() => (visit.amount ? toText(visit.amount) : options.length ? toText(Math.max(...options)) : ''));
   const [method, setMethod] = useState<PayMethod | null>(visit.payMethod);
   const [tried, setTried] = useState(false);
+  const free = visit.complaintKind === 'gratis';
   const value = parseMoney(text);
   const amountError = text.trim() && (value === null || value > MAX_VISIT_AMOUNT) ? 'Podaj kwotę, np. 350' : tried && !value ? 'Wpisz kwotę' : undefined;
   const save = () =>
     run(async () => {
+      // Zabieg gratis: płatności nie ma, zapisujemy tylko dokumenty (zapisują się od razu przy wyborze).
+      if (free) {
+        toast('Zabieg gratis: bez płatności');
+        props.onClose();
+        props.onSaved?.();
+        return;
+      }
       setTried(true);
       if (!method || !value || value > MAX_VISIT_AMOUNT) return;
       await visits.update(visit.id, { payMethod: method, amount: value });
@@ -318,6 +329,16 @@ function PaySheet(props: {
     });
   return (
     <div className="form">
+      {free && (
+        <p className="notice notice-info">
+          <Icon name="check" />
+          <span>
+            <strong>Zabieg gratis (reklamacja).</strong> Klient nie płaci: kwoty i formy płatności nie trzeba wybierać.
+          </span>
+        </p>
+      )}
+      {!free && (
+      <>
       <Field label={vat ? 'Kwota (zł brutto, z VAT)' : 'Kwota (zł)'} error={amountError}>
         <input className="pay-amount" inputMode="decimal" autoComplete="off" value={text} placeholder="0" onChange={(e) => setText(e.target.value)} />
       </Field>
@@ -345,6 +366,8 @@ function PaySheet(props: {
         ))}
       </div>
       {tried && !method && <span className="field-message">Wybierz formę płatności</span>}
+      </>
+      )}
       {method === 'przelew' && company.bankAccount.trim() && (
         <div className="pay-details">
           <CopyRow label="Numer konta do przelewu" value={formatAccount(company.bankAccount)} copyValue={company.bankAccount.replace(/\s/g, '')} />
@@ -497,6 +520,25 @@ function ToggleChips(props: { options: string[]; selected: string[]; onChange: (
  */
 function VisitStrip({ list, current }: { list: Visit[]; current: Visit }) {
   const navigate = useNavigate();
+  // Strzałki przewijają kafelki (widać kolejne terminy), a zabieg, na którym jesteś, zawsze jest na widoku.
+  const strip = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
+  const updateEdges = () => {
+    const el = strip.current;
+    if (!el) return;
+    setEdges({ left: el.scrollLeft > 2, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 2 });
+  };
+  useEffect(() => {
+    const el = strip.current;
+    if (!el) return;
+    const chip = el.querySelector<HTMLElement>('.visit-chip-current');
+    if (chip) {
+      const offset = chip.getBoundingClientRect().left - el.getBoundingClientRect().left + el.scrollLeft;
+      el.scrollLeft = Math.max(0, offset - (el.clientWidth - chip.offsetWidth) / 2);
+    }
+    updateEdges();
+  }, [current.id, list.length]);
+  const scrollBy = (dir: 1 | -1) => strip.current?.scrollBy({ left: dir * Math.max(120, (strip.current?.clientWidth ?? 200) * 0.7), behavior: 'smooth' });
   const rank = (v: Visit) => v.seq * 10 + (v.complaintOf ? 5 : 0);
   const all = list.filter((v) => v.status !== 'odwolany' && !v.deletedAt).sort((a, b) => rank(a) - rank(b) || (a.createdAt ?? '').localeCompare(b.createdAt ?? ''));
   // Kafelki: wykonane, rozpoczęte i umówione oraz ten, na którym jesteś. Nieumówiony zabieg nie ma kafelka.
@@ -506,9 +548,6 @@ function VisitStrip({ list, current }: { list: Visit[]; current: Visit }) {
     ? [workSummary(before), before.sealing?.length ? `uszczelnić: ${before.sealing.join(', ')}` : ''].filter(Boolean).join(' · ')
     : '';
   if (shown.length < 2 && !before) return null;
-  const at = shown.findIndex((v) => v.id === current.id);
-  const prev = at > 0 ? shown[at - 1] : null;
-  const next = at >= 0 && at < shown.length - 1 ? shown[at + 1] : null;
   const when = (v: Visit) => (v.status === 'wykonany' ? formatDate(v.doneOn ?? v.start).slice(0, 5) : v.status === 'w_trakcie' ? 'w trakcie' : v.start ? formatDate(v.start).slice(0, 5) : 'teraz');
   const label = (v: Visit) => (v.complaintKind === 'zwrot' ? `${roman(v.seq)} · zwrot` : v.complaintOf ? `${roman(v.seq)} reklamacja · ${when(v)}` : `${roman(v.seq)} · ${when(v)}`);
   const icon = (v: Visit) => (v.status === 'wykonany' ? 'check' : v.status === 'w_trakcie' ? 'play' : 'calendar');
@@ -517,10 +556,10 @@ function VisitStrip({ list, current }: { list: Visit[]; current: Visit }) {
     <>
       {shown.length > 1 && (
         <div className="visit-strip-row">
-          <button type="button" className="visit-step" disabled={!prev} aria-label={prev ? `Poprzedni: ${label(prev)}` : 'Brak poprzedniego'} onClick={() => go(prev)}>
+          <button type="button" className="visit-step" disabled={!edges.left} aria-label="Przewiń do wcześniejszych zabiegów" onClick={() => scrollBy(-1)}>
             <Icon name="left" size={18} />
           </button>
-          <div className="visit-strip" role="navigation" aria-label="Zabiegi zlecenia">
+          <div ref={strip} className="visit-strip" role="navigation" aria-label="Zabiegi zlecenia" onScroll={updateEdges}>
             {shown.map((v) => (
               <button
                 key={v.id}
@@ -539,7 +578,7 @@ function VisitStrip({ list, current }: { list: Visit[]; current: Visit }) {
               </button>
             ))}
           </div>
-          <button type="button" className="visit-step" disabled={!next} aria-label={next ? `Następny: ${label(next)}` : 'Brak następnego'} onClick={() => go(next)}>
+          <button type="button" className="visit-step" disabled={!edges.right} aria-label="Przewiń do kolejnych zabiegów" onClick={() => scrollBy(1)}>
             <Icon name="chevron" size={18} />
           </button>
         </div>
@@ -1076,6 +1115,9 @@ export function VisitPage() {
   const [moreOpen, setMoreOpen] = useState(false);
   const [complaining, setComplaining] = useState(false);
   const [renumbering, setRenumbering] = useState(false);
+  // Usuwa zlecenie tylko admin (i aplikacja bez konta firmy); technik prosi o usunięcie na pełnej karcie zlecenia.
+  const role = useLiveQuery(async () => (await getUiSyncState())?.role ?? null);
+  const canDelete = role === null || role === 'owner';
   const resumed = resumedId === id;
 
   const data = useLiveQuery(async () => {
@@ -1300,6 +1342,56 @@ export function VisitPage() {
             >
               <Icon name="close" /> Odwołaj zabieg
             </button>
+          )}
+          <button
+            type="button"
+            className="btn"
+            onClick={async () => {
+              const open = list.some((v) => v.status === 'zaplanowany' || v.status === 'w_trakcie');
+              const ok = await confirm({
+                title: `Zlecenie ${orderCode(order)} do archiwum?`,
+                message: open
+                  ? 'Zabiegi do zrobienia zostaną odwołane i znikną z kalendarza, a zlecenie trafi do archiwum. Wykonane zabiegi zostają w raportach.'
+                  : 'Zlecenie zniknie z list i trafi do archiwum (Więcej → Archiwum), skąd można je przywrócić. Wykonane zabiegi zostają w raportach.',
+                confirmLabel: 'Do archiwum',
+              });
+              if (!ok) return;
+              await run(async () => {
+                await archiveOrder(order.id);
+                setMoreOpen(false);
+                toast(`${orderCode(order)} w archiwum`);
+                goBack(navigate, '/zlecenia');
+              });
+            }}
+          >
+            <Icon name="clipboard" /> Przenieś zlecenie do archiwum
+          </button>
+          {canDelete ? (
+            <button
+              type="button"
+              className="btn btn-danger-quiet"
+              onClick={async () => {
+                const ok = await confirm({
+                  title: `Usunąć zlecenie ${orderCode(order)}?`,
+                  message: 'Zlecenie z zabiegami i zdjęciami trafi do kosza (Więcej → Kosz), skąd można je przywrócić. Usunięte zabiegi nie liczą się do raportów.',
+                  confirmLabel: 'Usuń',
+                  danger: true,
+                });
+                if (!ok) return;
+                await run(async () => {
+                  await deleteOrder(order.id);
+                  setMoreOpen(false);
+                  navigate('/zlecenia', { replace: true });
+                  toast('Zlecenie jest w koszu', { action: { label: 'Cofnij', onClick: () => void run(() => restoreRecord('orders', order.id)) } });
+                });
+              }}
+            >
+              <Icon name="trash" /> Usuń zlecenie (kosz)
+            </button>
+          ) : (
+            <Link className="btn btn-danger-quiet" to={`/zlecenia/${order.id}?pelna=1`}>
+              <Icon name="trash" /> Poproś admina o usunięcie zlecenia
+            </Link>
           )}
         </div>
       </Sheet>
@@ -1798,8 +1890,18 @@ export function VisitPage() {
                 <Icon name="edit" /> Zmień
               </button>
             </div>
-            <div ref={payRef} className={payAlert && (!visit.payMethod || !visit.amount) ? 'pay-group pay-alert' : 'pay-group'}>
-            <Group title="Płatność (wymagana)" plain>
+            <div ref={payRef} className={payAlert && visit.complaintKind !== 'gratis' && (!visit.payMethod || !visit.amount) ? 'pay-group pay-alert' : 'pay-group'}>
+            <Group title={visit.complaintKind === 'gratis' ? 'Płatność' : 'Płatność (wymagana)'} plain>
+              {/* Zabieg gratis (reklamacja): bez kwoty i formy płatności; zostają dokumenty. */}
+              {visit.complaintKind === 'gratis' ? (
+                <p className="notice notice-info">
+                  <Icon name="check" />
+                  <span>
+                    <strong>Zabieg gratis (reklamacja).</strong> Klient nie płaci: kwoty i formy płatności nie trzeba wybierać.
+                  </span>
+                </p>
+              ) : (
+              <>
               {payAlert && (!visit.payMethod || !visit.amount) && (
                 <p className="pay-alert-text">
                   <Icon name="alert" size={16} /> {!visit.payMethod ? 'Wybierz formę płatności' : 'Wpisz kwotę pobraną od klienta'}
@@ -1829,6 +1931,8 @@ export function VisitPage() {
                 </div>
               )}
               <AmountField value={visit.amount} options={agreedAmounts(visit, order)} vat={order.invoice === 'vat'} missing={payAlert && !visit.amount} hint={price ? (price.gross ? `Ustalona cena: ${price.net}, ${price.gross}` : `Ustalona cena: ${price.net}`) : undefined} onSave={(amount) => save({ amount })} />
+              </>
+              )}
               <div className="choice">
                 {(Object.entries(INVOICES) as Array<[InvoiceType, string]>).map(([value, label]) => (
                   <button

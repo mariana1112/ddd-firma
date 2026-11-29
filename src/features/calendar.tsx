@@ -48,7 +48,7 @@ interface AgendaEvent {
   id: string;
   start: string;
   color: string;
-  extendedProps: { number: string; street: string; city: string; what: string; durationMin: number; pink: boolean; pinkNote: string; urgent: string | null; problem: string | null; next?: boolean; assigned?: string | null };
+  extendedProps: { number: string; street: string; city: string; what: string; durationMin: number; pink: boolean; pinkNote: string; urgent: string | null; problem: string | null; next?: boolean; assigned?: string | null; complaint?: boolean };
 }
 
 /**
@@ -115,9 +115,10 @@ function WeekAgenda(props: { events: AgendaEvent[]; custom: CalendarEvent[]; me:
                       <b>{x.number}</b> · {x.street || x.city || 'brak adresu'}
                       {x.assigned ? <span className="agenda-assigned"> · {x.assigned.split(' ')[0]}</span> : null}
                     </span>
-                    {(x.pink || x.urgent || x.problem !== null || x.next) && (
+                    {(x.pink || x.urgent || x.problem !== null || x.next || x.complaint) && (
                       <span className="agenda-tags">
                         {x.next && <span className="next-badge">Następny</span>}
+                        {x.complaint && <span className="agenda-tag agenda-complaint">Reklamacja</span>}
                         {x.pink && <span className="agenda-pink">PINK</span>}
                         {x.urgent && <span className="agenda-tag agenda-urgent">{x.urgent}</span>}
                         {x.problem !== null && <span className="agenda-tag agenda-problem">Księgowa</span>}
@@ -275,7 +276,7 @@ export default function CalendarPage() {
           color: v.complaintOf && v.status !== 'wykonany' ? 'var(--complaint)' : STATUS_COLOR[v.status],
           textColor: v.status === 'zaplanowany' ? '#ffffff' : 'var(--surface)',
           editable: v.status === 'zaplanowany',
-          extendedProps: { number: visitLabel(order, v), digits: String(order.number).padStart(4, '0'), seq: v.seq, pink: order.pink, next: v.id === nextId, assigned: v.status === 'zaplanowany' ? (v.assignedName ?? null) : null, pinkNote: order.pinkNote ?? '', urgent, problem, place, city: order.city, what, phone, short, street, status: v.status, durationMin: v.durationMin },
+          extendedProps: { complaint: Boolean(v.complaintOf), number: visitLabel(order, v), digits: String(order.number).padStart(4, '0'), seq: v.seq, pink: order.pink, next: v.id === nextId, assigned: v.status === 'zaplanowany' ? (v.assignedName ?? null) : null, pinkNote: order.pinkNote ?? '', urgent, problem, place, city: order.city, what, phone, short, street, status: v.status, durationMin: v.durationMin },
         };
       });
   }, [rows]);
@@ -298,6 +299,26 @@ export default function CalendarPage() {
     });
   }, [rows]);
   const allEvents = useMemo(() => [...events, ...customEvents], [events, customEvents]);
+  // Godziny siatki: zwykle 7–20 w tygodniu (6–22 w dniu), ale rozszerzone, gdy jest zabieg wcześniej albo później
+  // (np. wieczorem o 20:30 czy do 23:00), żeby żaden zabieg nie wypadł poza siatkę.
+  const hours = useMemo(() => {
+    let min = 24;
+    let max = 0;
+    // Tylko zabiegi oglądanego okresu (dzień albo tydzień): jeden nocny zabieg nie rozciąga wszystkich tygodni.
+    for (const e of events) {
+      if (head.from && (e.start.slice(0, 10) < head.from || e.start.slice(0, 10) >= head.to)) continue;
+      const s0 = Number(e.start.slice(11, 13)) + Number(e.start.slice(14, 16)) / 60;
+      const endDay = e.end.slice(0, 10) !== e.start.slice(0, 10);
+      const e1 = endDay ? 24 : Number(e.end.slice(11, 13)) + Number(e.end.slice(14, 16)) / 60;
+      min = Math.min(min, Math.floor(s0));
+      max = Math.max(max, Math.ceil(e1));
+    }
+    const hh = (h: number) => `${String(h).padStart(2, '0')}:00:00`;
+    return {
+      week: { min: hh(Math.min(7, min)), max: hh(Math.min(24, Math.max(20, max))) },
+      day: { min: hh(Math.min(6, min)), max: hh(Math.min(24, Math.max(22, max))) },
+    };
+  }, [events, head.from, head.to]);
   // Dni z zabiegiem pilnym albo z problemem u księgowej: czerwona kropka przy numerze dnia w miesiącu.
   const alertDays = useMemo(() => {
     const set = new Set<string>();
@@ -389,8 +410,8 @@ export default function CalendarPage() {
           // Wiersz „cały dzień” na wydarzenia jak wolne czy urlop.
           allDaySlot
           allDayText="cały dzień"
-          slotMinTime="06:00:00"
-          slotMaxTime="22:00:00"
+          slotMinTime={hours.day.min}
+          slotMaxTime={hours.day.max}
           scrollTime="07:00:00"
           eventTimeFormat={{ hour: '2-digit', minute: '2-digit', hour12: false }}
           dayMaxEvents={3}
@@ -408,7 +429,7 @@ export default function CalendarPage() {
           views={{
             dayGridMonth: { dayMaxEvents: 3 },
             // Tydzień: godziny od 7 do 20 (wysokość jak w widoku dnia), kolorowe bloczki.
-            timeGridWeek: { slotMinTime: '07:00:00', slotMaxTime: '20:00:00' },
+            timeGridWeek: { slotMinTime: hours.week.min, slotMaxTime: hours.week.max },
           }}
           // Nagłówek tygodnia: skrót dnia i numer, dziś w niebieskim kółku.
           dayHeaderContent={(arg) =>
@@ -475,10 +496,12 @@ export default function CalendarPage() {
               city: string;
               what: string;
             };
-            const { short, urgent, problem } = arg.event.extendedProps as { short: string; urgent: string | null; problem: string | null };
+            const { short, urgent, problem, complaint } = arg.event.extendedProps as { short: string; urgent: string | null; problem: string | null; complaint?: boolean };
+            // Reklamacja ma znaczek „R” zawsze, także po wykonaniu (kolor bloczka wraca wtedy do zielonego).
             const marks =
-              urgent || problem !== null ? (
+              urgent || problem !== null || complaint ? (
                 <span className="cal-marks">
+                  {complaint && <span className="cal-mark cal-mark-complaint" aria-label="Reklamacja">R</span>}
                   {urgent && <span className="cal-mark cal-mark-urgent" aria-label={urgent}>!</span>}
                   {problem !== null && <span className="cal-mark cal-mark-problem" aria-label="Problem u księgowej">K</span>}
                 </span>

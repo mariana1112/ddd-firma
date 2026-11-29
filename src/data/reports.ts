@@ -1,6 +1,7 @@
 // Raporty dzienne, tygodniowe i miesięczne. Czyste funkcje: dostają rekordy, zwracają wynik.
 import { addDays, addMonths, formatMonth, monthOf } from '../lib/dates';
 import type { Expense, Order, PayMethod, Trip, Visit } from './types';
+import { complaintText } from './codes';
 
 export type PeriodKind = 'dzien' | 'tydzien' | 'miesiac';
 
@@ -270,8 +271,8 @@ function dailyText(r: Report, bossGenitive: string): string[] {
     if (paid.length === 0) lines.push('Brak');
     paid.forEach(({ visit, order }, i) => {
       const gross = order?.invoice === 'vat' ? ' brutto' : '';
-      const refund = visit.complaintKind === 'zwrot' ? ' (zwrot, reklamacja)' : '';
-      lines.push(`${i + 1}. ${textPln(visit.amount!)}${gross}${refund}${order ? `, ${reportAddress(order)}` : ''}`);
+      const complaint = complaintText(visit) ? ` (${complaintText(visit)})` : '';
+      lines.push(`${i + 1}. ${textPln(visit.amount!)}${gross}${complaint}${order ? `, ${reportAddress(order)}` : ''}`);
     });
   }
   return lines;

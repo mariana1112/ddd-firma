@@ -40,6 +40,16 @@ export function visitCode(order: Pick<Order, 'number'> & { prefix?: string }, se
   return `${orderCode(order)}/${roman(seq)}`;
 }
 
+const COMPLAINT_WORDS: Record<string, string> = { gratis: 'zabieg gratis', zwrot: 'zwrot pieniędzy', rabat: 'zabieg z rabatem', inne: 'inne' };
+
+/** Opis reklamacji do raportów i kopiowania: „reklamacja: zabieg gratis (klient zgłosił…)”. Pusto bez reklamacji. */
+export function complaintText(visit: { complaintOf?: string | null; complaintKind?: string; complaintNote?: string }): string {
+  if (!visit.complaintOf) return '';
+  const what = COMPLAINT_WORDS[visit.complaintKind ?? ''] ?? 'reklamacja';
+  const note = visit.complaintNote?.trim();
+  return `reklamacja: ${what}${note ? ` (${note})` : ''}`;
+}
+
 /** Kod zabiegu z dopiskiem przy reklamacji: „0023/I reklamacja” (ten sam numer co reklamowany zabieg). */
 export function visitLabel(order: Pick<Order, 'number'> & { prefix?: string }, visit: { seq: number; complaintOf?: string | null }): string {
   return `${visitCode(order, visit.seq)}${visit.complaintOf ? ' reklamacja' : ''}`;
