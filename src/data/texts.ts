@@ -7,6 +7,8 @@ import { complaintText, orderCode, roman, visitCode, visitLabel } from './codes'
 import { normalizeInterview } from './interview';
 import type { AppSettings } from './settings';
 import type { BuildingType, InvoiceType, Order, PayMethod, PestCategory, Visit } from './types';
+import { receiptAndInvoice, withVat } from './invoice';
+import { payPart } from './pay';
 
 export const BUILDINGS: Record<BuildingType, string> = {
   dom: 'Dom jednorodzinny',
@@ -34,7 +36,20 @@ export const PAY_NAMES: Record<PayMethod, string> = {
   gotowka: 'Gotówka',
   blik: 'BLIK',
   przelew: 'Przelew',
+  gotowka_blik: 'Gotówka + BLIK',
 };
+
+/** Forma płatności z podziałem: „Gotówka + BLIK (100 zł gotówką, 50 zł BLIK)”, inne formy samą nazwą. */
+export function payText(visit: Pick<Visit, 'payMethod' | 'amount' | 'blikPart'>): string {
+  if (!visit.payMethod) return '';
+  if (visit.payMethod !== 'gotowka_blik') return PAY_NAMES[visit.payMethod];
+  return `${PAY_NAMES.gotowka_blik} (${zl(payPart(visit, 'gotowka'))} zł gotówką, ${zl(payPart(visit, 'blik'))} zł BLIK)`;
+}
+
+/** Nazwa dokumentu zlecenia: przy fakturze imiennej z VAT „Faktura imienna z VAT + paragon”. */
+export function invoiceLabel(order: Pick<Order, 'invoice'> & { invoiceVat?: boolean }): string {
+  return receiptAndInvoice(order) ? 'Faktura imienna z VAT 23% + paragon' : INVOICES[order.invoice];
+}
 
 export function pestName(order: Pick<Order, 'pest' | 'pestOther'>): string {
   return order.pest === 'inne' && order.pestOther.trim() ? order.pestOther.trim() : PESTS[order.pest];
@@ -80,15 +95,15 @@ const zl = (grosze: number) =>
   new Intl.NumberFormat('pl-PL', { useGrouping: 'always', minimumFractionDigits: grosze % 100 === 0 ? 0 : 2, maximumFractionDigits: 2 }).format(grosze / 100).replace(/ /g, ' ');
 
 /** Widełki: "100–150 zł", a przy fakturze VAT dodatkowo kwoty brutto. */
-export function priceRange(order: Pick<Order, 'priceMin' | 'priceMax' | 'invoice'>, vatRate: number): { net: string; gross: string | null } | null {
+export function priceRange(order: Pick<Order, 'priceMin' | 'priceMax' | 'invoice'> & { invoiceVat?: boolean }, vatRate: number): { net: string; gross: string | null } | null {
   const { priceMin, priceMax } = order;
   if (priceMin === null && priceMax === null) return null;
   const range = (a: number | null, b: number | null) =>
     a !== null && b !== null && a !== b ? `${zl(a)}–${zl(b)} zł` : `${zl((a ?? b)!)} zł`;
   const gross = (v: number | null) => (v === null ? null : Math.round((v * (100 + vatRate)) / 100));
   return {
-    net: `${range(priceMin, priceMax)}${order.invoice === 'vat' ? ' netto' : ''}`,
-    gross: order.invoice === 'vat' ? `${range(gross(priceMin), gross(priceMax))} brutto` : null,
+    net: `${range(priceMin, priceMax)}${withVat(order) ? ' netto' : ''}`,
+    gross: withVat(order) ? `${range(gross(priceMin), gross(priceMax))} brutto` : null,
   };
 }
 
@@ -208,27 +223,35 @@ export function workLines(visit: Pick<Visit, 'treatments' | 'places' | 'scope'>)
  * Dokumenty dla klienta w SMS-ie z zaleceniami: „Faktura i protokół z zabiegu zostaną przesłane przez nasze biuro
  * na adres e-mail: …”. Pusto, gdy klient nie chce żadnego dokumentu.
  */
-export function documentsNote(order: Pick<Order, 'invoice' | 'protocol' | 'email'>): string {
-  const docs = [order.invoice === 'paragon' ? 'paragon' : order.invoice !== 'brak' ? 'faktura' : '', order.protocol ? 'protokół z zabiegu' : ''].filter(Boolean);
+export function documentsNote(order: Pick<Order, 'invoice' | 'protocol' | 'email'> & { invoiceVat?: boolean }): string {
+  const docs = [
+    order.invoice === 'paragon' ? 'paragon' : receiptAndInvoice(order) ? 'paragon' : '',
+    order.invoice === 'vat' || order.invoice === 'imienna' ? 'faktura' : '',
+    order.protocol ? 'protokół z zabiegu' : '',
+  ].filter(Boolean);
   if (docs.length === 0) return '';
-  const what = docs.join(' i ');
+  const what = docs.length > 2 ? `${docs.slice(0, -1).join(', ')} i ${docs.at(-1)}` : docs.join(' i ');
   const verb = docs.length > 1 ? 'zostaną przesłane' : docs[0] === 'faktura' ? 'zostanie przesłana' : 'zostanie przesłany';
   const email = order.email.trim();
   return `${what.charAt(0).toUpperCase()}${what.slice(1)} ${verb} przez nasze biuro${email ? ` na adres e-mail: ${email}` : ' mailem'}.`;
 }
 
 /**
- * Przelew w SMS-ie z zaleceniami: kwota wpisana przy zakończeniu zabiegu, numer konta firmy i tytuł (kod zabiegu).
- * Pusto przy innej formie płatności albo bez numeru konta w danych firmy.
+ * Przelew w SMS-ie z zaleceniami: kwota wpisana przy zakończeniu zabiegu, numer konta firmy i tytuł: adres lokalu
+ * z miejscowością (po nim biuro rozpoznaje wpłatę). Pusto przy innej formie płatności albo bez numeru konta.
  */
-export function transferNote(visit: Pick<Visit, 'payMethod' | 'amount' | 'seq'>, order: Pick<Order, 'number' | 'prefix'>, company: { name: string; bankAccount: string }): string[] {
+export function transferNote(
+  visit: Pick<Visit, 'payMethod' | 'amount' | 'seq'>,
+  order: Pick<Order, 'street' | 'houseNo' | 'flatNo' | 'building' | 'city'>,
+  company: { name: string; bankAccount: string },
+): string[] {
   if (visit.payMethod !== 'przelew' || !company.bankAccount.trim()) return [];
   return [
     'Dane do przelewu:',
     ...(visit.amount ? [`Kwota: ${zl(visit.amount)} zł`] : []),
     `Numer konta: ${formatAccount(company.bankAccount)}`,
     ...(company.name.trim() ? [`Odbiorca: ${company.name.trim()}`] : []),
-    `Tytuł: zabieg ${visitCode(order, visit.seq)}`,
+    `Tytuł: ${orderAddress(order)}`,
   ];
 }
 
@@ -237,7 +260,7 @@ export function finishSms(
   next: Visit | null,
   settings: AppSettings,
   technician = '',
-  extra?: { order: Pick<Order, 'invoice' | 'protocol' | 'email' | 'number' | 'prefix'>; company: { name: string; bankAccount: string } },
+  extra?: { order: Pick<Order, 'invoice' | 'invoiceVat' | 'protocol' | 'email' | 'number' | 'prefix' | 'street' | 'houseNo' | 'flatNo' | 'building' | 'city'>; company: { name: string; bankAccount: string } },
 ): string {
   const bullet = (text: string) => ` * ${text}`;
   const lines = [settings.summaryIntro, ''];
@@ -285,11 +308,15 @@ export function interviewLines(raw: Visit['interview']): string[] {
  * (imię i nazwisko, e-mail).
  */
 export function descriptionCopy(
-  visit: Pick<Visit, 'amount' | 'payMethod' | 'interview'> & Partial<Pick<Visit, 'complaintOf' | 'complaintKind' | 'complaintNote'>>,
-  order?: Pick<Order, 'invoice' | 'invoiceName' | 'nip' | 'invoiceAddress' | 'clientName' | 'email' | 'protocol' | 'street' | 'houseNo' | 'flatNo' | 'building' | 'city' | 'postalCode'>,
+  visit: Pick<Visit, 'amount' | 'payMethod' | 'interview'> & Partial<Pick<Visit, 'complaintOf' | 'complaintKind' | 'complaintNote' | 'blikPart'>>,
+  order?: Pick<Order, 'invoice' | 'invoiceVat' | 'invoiceName' | 'nip' | 'invoiceAddress' | 'clientName' | 'email' | 'protocol' | 'street' | 'houseNo' | 'flatNo' | 'building' | 'city' | 'postalCode'>,
 ): string {
   const i = normalizeInterview(visit.interview);
-  const pay = visit.amount ? `${zl(visit.amount)} zł${visit.payMethod ? ` ${visit.payMethod === 'blik' ? 'BLIK' : PAY_NAMES[visit.payMethod].toLowerCase()}` : ''}` : 'bez płatności';
+  const pay = visit.amount
+    ? visit.payMethod === 'gotowka_blik'
+      ? `${zl(visit.amount)} zł (${zl(payPart(visit, 'gotowka'))} zł gotówka, ${zl(payPart(visit, 'blik'))} zł BLIK)`
+      : `${zl(visit.amount)} zł${visit.payMethod ? ` ${visit.payMethod === 'blik' ? 'BLIK' : PAY_NAMES[visit.payMethod].toLowerCase()}` : ''}`
+    : 'bez płatności';
   const lines = [`Opis: ${pay} - ${i.situation.trim().replace(/\n+/g, '; ')}`];
   // Reklamacja: co zostało wybrane (zabieg gratis, zwrot, rabat, inne) i opis.
   if (complaintText(visit)) lines.push(complaintText(visit).replace(/^r/, 'R'));
@@ -298,7 +325,7 @@ export function descriptionCopy(
   const address = order.invoiceAddress.trim() || [orderAddress(order), order.postalCode.trim()].filter(Boolean).join(', ');
   const join = (parts: Array<string | false | undefined>) => parts.filter(Boolean).join(', ');
   if (order.invoice === 'vat') lines.push(`Faktura VAT: ${join([(order.invoiceName ?? '').trim(), order.nip.trim() && `NIP ${order.nip.trim()}`, address, email])}`);
-  if (order.invoice === 'imienna') lines.push(`Faktura imienna: ${join([order.clientName.trim(), address, email])}`);
+  if (order.invoice === 'imienna') lines.push(`${receiptAndInvoice(order) ? 'Faktura imienna z VAT 23% + paragon' : 'Faktura imienna'}: ${join([order.clientName.trim(), address, email])}`);
   if (order.invoice === 'paragon') lines.push(`Paragon na e-mail: ${email || '—'}`);
   if (order.protocol) lines.push(`Protokół: ${join([order.clientName.trim(), email]) || 'tak'}`);
   return lines.join('\n');
@@ -313,6 +340,7 @@ export function serviceName(order: Pick<Order, 'pest' | 'pestOther'>, visit: Pic
 /** Dane do wystawienia faktury za zabieg: nabywca, NIP, adres, e-mail, usługa, data, kwota i płatność. */
 export function invoiceCopy(order: Order, visit: Visit, vatRate: number, code: string): string {
   const vat = order.invoice === 'vat';
+  const gross23 = withVat(order);
   const gross = visit.amount ?? 0;
   const net = Math.round((gross * 100) / (100 + vatRate));
   const address = order.invoiceAddress.trim() || [orderAddress(order), order.postalCode].filter(Boolean).join(', ');
@@ -324,21 +352,21 @@ export function invoiceCopy(order: Order, visit: Visit, vatRate: number, code: s
       `Usługa: ${serviceName(order, visit, code)}`,
       visit.doneOn && `Data wykonania: ${visit.doneOn.split('-').reverse().join('.')}`,
       `Kwota: ${zl(gross)} zł`,
-      visit.payMethod && `Płatność: ${PAY_NAMES[visit.payMethod]}`,
+      visit.payMethod && `Płatność: ${payText(visit)}`,
     ]
       .filter(Boolean)
       .join('\n');
   }
   return [
-    vat ? 'Faktura VAT' : 'Faktura imienna',
+    vat ? 'Faktura VAT' : receiptAndInvoice(order) ? 'Faktura imienna z VAT 23% (do paragonu: wystaw też paragon)' : 'Faktura imienna',
     `Nabywca: ${(vat ? order.invoiceName?.trim() : '') || order.clientName.trim() || '—'}`,
     vat && `NIP: ${order.nip.trim() || '—'}`,
     `Adres: ${address || '—'}`,
     order.email.trim() && `E-mail: ${order.email.trim()}`,
     `Usługa: ${serviceName(order, visit, code)}`,
     visit.doneOn && `Data wykonania: ${visit.doneOn.split('-').reverse().join('.')}`,
-    vat ? `Kwota: ${zl(gross)} zł brutto (netto ${zl(net)} zł, VAT ${vatRate}%)` : `Kwota: ${zl(gross)} zł`,
-    visit.payMethod && `Płatność: ${PAY_NAMES[visit.payMethod]}`,
+    gross23 ? `Kwota: ${zl(gross)} zł brutto (netto ${zl(net)} zł, VAT ${vatRate}%)` : `Kwota: ${zl(gross)} zł`,
+    visit.payMethod && `Płatność: ${payText(visit)}`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -369,8 +397,8 @@ export function centralExport(order: Order, visit: Visit, all: Visit[]): string 
   if (interview.length) lines.push('Wywiad:', ...interview.map((l) => `- ${l}`));
   if (visit.sealing?.length) lines.push(`Do uszczelnienia: ${visit.sealing.join(', ')}`);
   if (visit.recommendations.length) lines.push('Zalecenia:', ...visit.recommendations.map((r) => `- ${r}`));
-  const pay = visit.amount ? `${zl(visit.amount)} zł, ${visit.payMethod ? PAY_NAMES[visit.payMethod] : 'forma nieznana'}` : 'brak';
-  lines.push(`Płatność: ${pay}, ${INVOICES[order.invoice].replace(/^\S/, (c) => c.toLowerCase())}${order.invoice === 'vat' && order.nip ? ` (NIP ${order.nip})` : ''}`);
+  const pay = visit.amount ? `${zl(visit.amount)} zł, ${visit.payMethod ? payText(visit) : 'forma nieznana'}` : 'brak';
+  lines.push(`Płatność: ${pay}, ${invoiceLabel(order).replace(/^\S/, (c) => c.toLowerCase())}${order.invoice === 'vat' && order.nip ? ` (NIP ${order.nip})` : ''}`);
   // Dane do faktury, gdy klient jej chce: nazwa albo imię i nazwisko, NIP, adres i e-mail. Paragon: sam e-mail.
   if (order.invoice === 'paragon') {
     if (order.email.trim()) lines.push(`Paragon na e-mail: ${order.email.trim()}`);
@@ -399,10 +427,10 @@ export function orderText(order: Order, visits: Visit[], vatRate: number): strin
   const flat = order.building === 'blok'
     ? [order.staircase.trim() && `klatka ${order.staircase.trim()}`, floorText(order.floor)].filter(Boolean).join(', ')
     : '';
-  const price = priceRange({ priceMin: order.priceMin, priceMax: order.priceMax, invoice: order.invoice }, vatRate);
+  const price = priceRange({ priceMin: order.priceMin, priceMax: order.priceMax, invoice: order.invoice, invoiceVat: order.invoiceVat }, vatRate);
   const methods = methodNames(order).join(', ');
   const invoiceData = order.invoice === 'vat' ? [order.invoiceName, order.nip && `NIP ${order.nip}`].filter(Boolean).join(', ') : '';
-  const invoice = order.invoice === 'brak' ? '' : `${INVOICES[order.invoice]}${invoiceData ? ` (${invoiceData})` : ''}`;
+  const invoice = order.invoice === 'brak' ? '' : `${invoiceLabel(order)}${invoiceData ? ` (${invoiceData})` : ''}`;
   const lines = [
     `Zlecenie ${orderCode(order)}${order.clientName ? ` · ${order.clientName}` : ''}`,
     order.phones.length ? `Tel.: ${order.phones.map((p) => `${withCountryCode(p.number)}${p.label ? ` (${p.label})` : ''}`).join(', ')}` : '',

@@ -5046,3 +5046,23 @@ dialog.pdf-preview::backdrop {
 .doc-row-later {
   opacity: 0.6;
 }
+
+/* Zakończenie zabiegu: umówiony termin kolejnego zabiegu z przyciskiem „Zmień” */
+.next-booked {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--primary-soft);
+}
+.next-booked > span {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Płatność „gotówka + BLIK”: kolory obu form */
+.pay-gotowka_blik { color: var(--cash); background: linear-gradient(90deg, var(--cash-soft) 50%, var(--blik-soft) 50%); }
+.pay-choice .pay-option.pay-opt-gotowka_blik { color: var(--blik); box-shadow: inset 0 -4px 0 var(--blik), inset 0 -8px 0 var(--cash); }
+.pay-choice .pay-option.pay-opt-gotowka_blik.active { color: #fff; background: linear-gradient(90deg, #1d7a44 50%, #6b3fb8 50%); border-color: #6b3fb8; box-shadow: 0 0 0 3px rgb(107 63 184 / 35%); }

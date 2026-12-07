@@ -11,7 +11,8 @@ import { dayOff, eventBusy, listEvents } from '../data/events';
 import { createOrder, orderVisits, type OrderDraft } from '../data/orders';
 import { orders, visits } from '../data/repo';
 import { getAppSettings, getCompany, getProfile, getVehicle } from '../data/settings';
-import { BUILDINGS, INVOICES, PESTS, orderAddress, priceRange, PINK_PLACEHOLDER } from '../data/texts';
+import { BUILDINGS, INVOICES, PESTS, invoiceLabel, orderAddress, priceRange, PINK_PLACEHOLDER } from '../data/texts';
+import { receiptAndInvoice, withVat } from '../data/invoice';
 import type { BuildingType, InvoiceType, Order, PestCategory, ScopeKind, TreatmentMethod, Visit } from '../data/types';
 import { METHOD_LABEL, METHODS, orderMethods } from '../data/methods';
 import { normalizeCity } from '../data/cities';
@@ -52,6 +53,8 @@ interface FormState {
   priceMin: string;
   priceMax: string;
   invoice: InvoiceType;
+  /** Faktura imienna z VAT 23% (paragon + faktura imienna). */
+  invoiceVat: boolean;
   clientName: string;
   email: string;
   nip: string;
@@ -101,6 +104,7 @@ const EMPTY: FormState = {
   priceMin: '',
   priceMax: '',
   invoice: 'brak',
+  invoiceVat: false,
   clientName: '',
   email: '',
   nip: '',
@@ -174,6 +178,7 @@ function fromOrder(order: Order): FormState {
     priceMin: order.priceMin != null ? moneyToInput(order.priceMin) : '',
     priceMax: order.priceMax != null ? moneyToInput(order.priceMax) : '',
     invoice: order.invoice,
+    invoiceVat: order.invoice === 'imienna' && Boolean(order.invoiceVat),
     clientName: order.clientName,
     email: order.email,
     nip: order.nip,
@@ -213,6 +218,7 @@ function toDraft(s: FormState): OrderDraft {
     priceMin: s.priceMin.trim() ? parseMoney(s.priceMin) : null,
     priceMax: s.priceMax.trim() ? parseMoney(s.priceMax) : null,
     invoice: s.invoice,
+    invoiceVat: s.invoice === 'imienna' && s.invoiceVat,
     clientName: s.clientName.trim(),
     email: s.email.trim(),
     // NIP i nazwa firmy tylko przy fakturze VAT; imienna ma imię i nazwisko klienta.
@@ -951,7 +957,7 @@ function PhoneStep(props: { state: FormState; set: (patch: Partial<FormState>) =
 function Steps(props: { state: FormState; set: (patch: Partial<FormState>) => void; step: StepId; errors: Errors; vatRate: number; editId?: string }) {
   const { state: s, set, errors } = props;
   const price = priceRange(
-    { priceMin: parseMoney(s.priceMin), priceMax: parseMoney(s.priceMax), invoice: s.invoice },
+    { priceMin: parseMoney(s.priceMin), priceMax: parseMoney(s.priceMax), invoice: s.invoice, invoiceVat: s.invoiceVat },
     props.vatRate,
   );
 
@@ -1110,10 +1116,10 @@ function Steps(props: { state: FormState; set: (patch: Partial<FormState>) => vo
       return (
         <div className="form">
           <div className="form-row">
-            <Field label={s.invoice === 'vat' ? 'Od (netto, zł)' : 'Od (zł)'} error={errors.priceMin}>
+            <Field label={withVat(s) ? 'Od (netto, zł)' : 'Od (zł)'} error={errors.priceMin}>
               <input value={s.priceMin} onChange={(e) => set({ priceMin: e.target.value })} inputMode="decimal" autoComplete="off" />
             </Field>
-            <Field label={s.invoice === 'vat' ? 'Do (netto, zł)' : 'Do (zł)'} error={errors.priceMax}>
+            <Field label={withVat(s) ? 'Do (netto, zł)' : 'Do (zł)'} error={errors.priceMax}>
               <input value={s.priceMax} onChange={(e) => set({ priceMax: e.target.value })} inputMode="decimal" autoComplete="off" />
             </Field>
           </div>
@@ -1123,6 +1129,21 @@ function Steps(props: { state: FormState; set: (patch: Partial<FormState>) => vo
             options={Object.entries(INVOICES) as Array<[InvoiceType, string]>}
             onChange={(invoice) => set({ invoice })}
           />
+          {/* Faktura imienna z VAT: cena + 23%, a firma wystawia paragon i fakturę imienną do paragonu. */}
+          {s.invoice === 'imienna' && (
+            <label className="check">
+              <input type="checkbox" checked={s.invoiceVat} onChange={(e) => set({ invoiceVat: e.target.checked })} />
+              Z VAT 23% (klient płaci cenę + 23%)
+            </label>
+          )}
+          {receiptAndInvoice(s) && (
+            <p className="notice notice-info">
+              <Icon name="receipt" />
+              <span>
+                Wystawiamy <strong>paragon i fakturę imienną</strong> (do paragonu). Widełki wpisz netto, klient płaci z VAT 23%.
+              </span>
+            </p>
+          )}
           <Choice
             label="Protokół z zabiegu"
             value={s.protocol ? 'tak' : 'nie'}
@@ -1195,7 +1216,7 @@ function Steps(props: { state: FormState; set: (patch: Partial<FormState>) => vo
           <Info label="Termin">{formatTerm(`${s.date}T${s.time}`)}</Info>
           <Info label="Co pryskamy">{scopeText(formTerms(s).scope)}</Info>
           {price && <Info label="Widełki">{price.gross ? `${price.net}\n${price.gross}` : price.net}</Info>}
-          <Info label="Dokument">{INVOICES[draft.invoice]}</Info>
+          <Info label="Dokument">{invoiceLabel(draft)}</Info>
           {draft.invoice === 'paragon' && <Info label="Paragon na e-mail">{draft.email}</Info>}
           {draft.invoice === 'vat' && <Info label="Do faktury">{[(draft.invoiceName ?? '').trim(), `NIP ${draft.nip}`, draft.email.trim()].filter(Boolean).join('\n')}</Info>}
           <Info label="Protokół">{s.protocol ? 'Tak' : 'Nie'}</Info>

@@ -5,7 +5,7 @@ import { roman, visitLabel } from '../data/codes';
 import { normalizeInterview } from '../data/interview';
 import { orders, visits } from '../data/repo';
 import { getUiSyncState } from '../data/settings';
-import { orderAddress, PAY_NAMES, pestName, telUrl, workSummary } from '../data/texts';
+import { orderAddress, payText, pestName, telUrl, workSummary } from '../data/texts';
 import type { Order, Visit } from '../data/types';
 import { formatDate, formatTerm } from '../lib/dates';
 import { formatPln } from '../data/reports';
@@ -41,7 +41,7 @@ function DoneVisit({ visit, order }: { visit: Visit; order: Order }) {
           <strong>{visitLabel(order, visit)}</strong> · {formatDate(visit.doneOn ?? visit.start)} · {pestName(order)}
         </span>
         <span className="row-sub">
-          {[workSummary(visit), visit.amount !== null ? `${formatPln(visit.amount)}${visit.payMethod ? `, ${PAY_NAMES[visit.payMethod]}` : ''}` : 'bez płatności', visit.technicianName].filter(Boolean).join(' · ')}
+          {[workSummary(visit), visit.amount !== null ? `${formatPln(visit.amount)}${visit.payMethod ? `, ${payText(visit)}` : ''}` : 'bez płatności', visit.technicianName].filter(Boolean).join(' · ')}
         </span>
       </summary>
       <div className="client-visit-body">

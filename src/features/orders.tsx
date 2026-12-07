@@ -1,3 +1,4 @@
+import { priceInvoice } from '../data/invoice';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { nextVisitDays, previousVisitDay } from '../data/geo';
 import { NextDates } from './next-dates';
@@ -14,8 +15,9 @@ import { archiveOrder, cancelOrderDeletionRequest, decideOrderDeletion, deleteOr
 import { getUiSyncState } from '../data/settings';
 import { orders, visits } from '../data/repo';
 import { getAppSettings, getProfile } from '../data/settings';
-import { accessDetails, BUILDINGS, INVOICES, orderAddress, orderText, pestName, priceRange, bookedBy, firstName } from '../data/texts';
-import type { Order, PayMethod, Visit } from '../data/types';
+import { accessDetails, BUILDINGS, invoiceLabel, orderAddress, orderText, pestName, priceRange, bookedBy, firstName } from '../data/texts';
+import type { Order, PayBucket, PayMethod, Visit } from '../data/types';
+import { payPart } from '../data/pay';
 import { formatDate, formatTerm, todayWarsaw } from '../lib/dates';
 import { WeekPeek } from './week-preview';
 import { normalizeForSearch } from '../lib/validators';
@@ -31,7 +33,7 @@ import { clientKey, groupClients } from '../data/clients-view';
 import { ContactBar, NextVisitPill, PayBadge, PinkBadge, VisitBadge, visitWhen, AddressBlock, ClientHeading, copyText } from './common';
 
 type StatusFilter = ListFilter;
-type PayFilter = 'wszystkie' | PayMethod;
+type PayFilter = 'wszystkie' | PayBucket;
 
 /** Kolejność wynika z filtra: zakończone od ostatniego, reszta od dziś (dziś, jutro, kolejne dni). */
 const sortFor = (status: StatusFilter): OrderSort => (status === 'wykonane' || status === 'archiwum' ? 'najpozniej' : 'od_dzis');
@@ -112,7 +114,7 @@ export function OrdersPage({ archive = false }: { archive?: boolean }) {
           .filter((visit) => {
             if (!orderMatches(order, query)) return false;
             if (invoicesOnly && order.invoice === 'brak') return false;
-            if (pay !== 'wszystkie' && visit.payMethod !== pay) return false;
+            if (pay !== 'wszystkie' && payPart(visit, pay) === 0) return false;
             if (searching && !archive) return true;
             // Zlecenie odwołane (także z pustym, nieumówionym zabiegiem) jest w archiwum, a nie na liście.
             return visitInFilter({ ...order, archived: isArchived(order, byOrder.get(order.id) ?? []) }, visit, status, today);
@@ -126,7 +128,7 @@ export function OrdersPage({ archive = false }: { archive?: boolean }) {
       .filter(({ order, visits: list }) => {
         if (!orderMatches(order, query)) return false;
         if (invoicesOnly && order.invoice === 'brak') return false;
-        if (pay !== 'wszystkie' && !list.some((v) => v.payMethod === pay)) return false;
+        if (pay !== 'wszystkie' && !list.some((v) => payPart(v, pay) !== 0)) return false;
         const active = list.some((v) => v.status === 'zaplanowany' || v.status === 'w_trakcie');
         const archived = isArchived(order, list);
         // Szukanie obejmuje wszystkie zlecenia, także zakończone i z archiwum: klient może pytać o dawny zabieg.
@@ -415,7 +417,6 @@ export function ScheduleNext(props: {
           durationMin={minutes || 60}
           date={date}
           time={time}
-          peek
           stay
           backLabel="Wróć do umawiania zabiegu"
           onPick={(d, t) => {
@@ -656,7 +657,7 @@ export function OrderDetailPage() {
             durationMin={current?.durationMin ?? 60}
             after={previousVisitDay(data.visits, nextSeq)}
             initial={proposeTerms(data.visits, order)}
-            invoice={order.invoice}
+            invoice={priceInvoice(order)}
             onSave={(start, durationMin, terms) =>
               run(async () => {
                 await scheduleNextVisit(order.id, { start, durationMin, terms });
@@ -717,7 +718,7 @@ export function OrderDetailPage() {
           </Info>
         ))}
         {order.email && <Info label="E-mail">{order.email}</Info>}
-        <Info label="Dokument">{INVOICES[order.invoice]}</Info>
+        <Info label="Dokument">{invoiceLabel(order)}</Info>
         {order.invoice === 'vat' && order.invoiceName && <Info label="Firma do faktury">{order.invoiceName}</Info>}
         <Info label="Protokół">{order.protocol ? 'Tak, klient chce protokół' : 'Nie'}</Info>
         {accountingNote(order, data.visits) && <Info label="Księgowość">{accountingNote(order, data.visits)}</Info>}

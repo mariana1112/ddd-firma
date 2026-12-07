@@ -145,13 +145,17 @@ describe('SMS z zaleceniami: dokumenty i przelew', () => {
     expect(documentsNote(order({ invoice: 'brak', protocol: true, email: '' }))).toBe('Protokół z zabiegu zostanie przesłany przez nasze biuro mailem.');
     const company = { name: 'Pogromcy Insektów', bankAccount: '51249000050000450038079526' };
     expect(transferNote(visit({ payMethod: 'gotowka', amount: 35000 }), order(), company)).toEqual([]);
-    expect(transferNote(visit({ payMethod: 'przelew', amount: 43050, seq: 1 }), order({ number: 14, prefix: 'GDA' }), company)).toEqual([
+    // Tytuł przelewu: adres lokalu z miejscowością (po nim biuro rozpoznaje wpłatę).
+    expect(transferNote(visit({ payMethod: 'przelew', amount: 43050, seq: 1 }), order({ building: 'blok', street: 'Polna', houseNo: '1', flatNo: '12', city: 'Gdańsk' }), company)).toEqual([
       'Dane do przelewu:',
       'Kwota: 430,50 zł',
       'Numer konta: 51 2490 0005 0000 4500 3807 9526',
       'Odbiorca: Pogromcy Insektów',
-      'Tytuł: zabieg GDA-0014/I',
+      'Tytuł: Polna 1/12, Gdańsk',
     ]);
+    // Faktura imienna z VAT: paragon i faktura.
+    expect(documentsNote(order({ invoice: 'imienna', invoiceVat: true, protocol: true, email: 'a@b.pl' }))).toBe('Paragon, faktura i protokół z zabiegu zostaną przesłane przez nasze biuro na adres e-mail: a@b.pl.');
+    expect(documentsNote(order({ invoice: 'imienna', invoiceVat: true, protocol: false, email: 'a@b.pl' }))).toBe('Paragon i faktura zostaną przesłane przez nasze biuro na adres e-mail: a@b.pl.');
     expect(transferNote(visit({ payMethod: 'przelew', amount: 100 }), order(), { name: '', bankAccount: '' })).toEqual([]);
   });
 });

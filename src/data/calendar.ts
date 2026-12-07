@@ -1,3 +1,4 @@
+import { withVat } from './invoice';
 import { roman, visitCode } from './codes';
 import { withCountryCode } from '../lib/validators';
 import { invoiceHolder } from './invoice';
@@ -21,7 +22,7 @@ function priceText(order: Order, visit: Pick<Visit, 'priceMin' | 'priceMax'>): s
   const parts = [priceMin, priceMax].filter((p): p is number => p != null);
   if (parts.length === 0) return '';
   const text = parts.length === 2 && parts[0] !== parts[1] ? `${zl(parts[0])}-${zl(parts[1])}` : zl(parts[0]);
-  return order.invoice === 'vat' ? `${text} Netto` : text;
+  return withVat(order) ? `${text} Netto` : text;
 }
 
 /** Zakres w tytule: „full” dla całego mieszkania, inaczej pokój albo opis. */

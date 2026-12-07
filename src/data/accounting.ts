@@ -84,7 +84,7 @@ const romanSeq = (n: number) => ROMAN[n] ?? String(n);
 /** Płatności do sprawdzenia przez księgową: BLIK i przelewy z wykonanych zabiegów, od najnowszych. */
 export function bankPayments(list: Visit[]): Visit[] {
   return list
-    .filter((v) => v.status === 'wykonany' && !v.deletedAt && (v.payMethod === 'blik' || v.payMethod === 'przelew') && (v.amount ?? 0) > 0)
+    .filter((v) => v.status === 'wykonany' && !v.deletedAt && (v.payMethod === 'blik' || v.payMethod === 'przelew' || v.payMethod === 'gotowka_blik') && (v.amount ?? 0) > 0)
     .sort((a, b) => (b.finishedAt ?? b.doneOn ?? '').localeCompare(a.finishedAt ?? a.doneOn ?? ''));
 }
 

@@ -13,7 +13,8 @@ import { deleteExpense } from '../data/domain';
 import { costName, formatPln, periodOf, shiftPeriod, type Period, type PeriodKind } from '../data/reports';
 import { expenses, orders, trips, visits } from '../data/repo';
 import { getRegions } from '../data/settings';
-import { firstName, INVOICES, orderAddress, PAY_NAMES, pestName, workSummary } from '../data/texts';
+import { firstName, invoiceLabel, orderAddress, PAY_NAMES, payText, pestName, workSummary } from '../data/texts';
+import { payPart } from '../data/pay';
 import type { Order, PayMethod, Visit } from '../data/types';
 import { formatDate, todayWarsaw } from '../lib/dates';
 import { moneyToInput, parseMoney } from '../lib/money';
@@ -120,7 +121,7 @@ export function AccountingOrderPage() {
 
       <Group title={order.invoice === 'paragon' ? 'Klient i e-mail do paragonu' : 'Klient i dane do faktury'}>
         <Info label="Klient">{order.clientName || '—'}</Info>
-        <Info label="Dokument">{INVOICES[order.invoice]}</Info>
+        <Info label="Dokument">{invoiceLabel(order)}</Info>
         {order.invoice === 'vat' && <Info label="Firma">{order.invoiceName || '—'}</Info>}
         {order.invoice === 'vat' && order.nip && <Info label="NIP">{order.nip}</Info>}
         {order.invoice !== 'paragon' && <Info label="Adres do faktury">{order.invoiceAddress || `${orderAddress(order)}${order.postalCode ? `, ${order.postalCode}` : ''}`}</Info>}
@@ -143,7 +144,7 @@ export function AccountingOrderPage() {
               <span className="num">{v.amount ? formatPln(v.amount) : '—'}</span>
             </Link>
             <span className="row-sub">
-              {[v.payMethod && PAY_NAMES[v.payMethod], workSummary(v), v.technicianName && `technik: ${v.technicianName}`].filter(Boolean).join(' · ')}
+              {[payText(v), workSummary(v), v.technicianName && `technik: ${v.technicianName}`].filter(Boolean).join(' · ')}
             </span>
             {normalizeInterview(v.interview).situation.trim() && (
               <p className="accounting-situation">
@@ -436,8 +437,10 @@ export function PaymentsPage() {
   const all = bankPayments(data.visits).filter((v) => byId.has(v.orderId) && (!region || byId.get(v.orderId)!.branchId === region));
   const fresh = all.filter(paymentUnchecked);
   const checked = all.filter((v) => !paymentUnchecked(v));
-  const list = (tab === 'nowe' ? fresh : checked).filter((v) => method === 'wszystkie' || v.payMethod === method);
-  const total = list.reduce((sum, v) => sum + (v.amount ?? 0), 0);
+  const list = (tab === 'nowe' ? fresh : checked).filter((v) => method === 'wszystkie' || payPart(v, method) > 0);
+  // Na konto wpływa tylko część BLIK z płatności „gotówka + BLIK”.
+  const onAccount = (v: Visit) => payPart(v, 'blik') + payPart(v, 'przelew');
+  const total = list.reduce((sum, v) => sum + onAccount(v), 0);
 
   const mark = (v: Visit, ok: boolean) =>
     run(async () => {
@@ -495,7 +498,7 @@ export function PaymentsPage() {
             <div key={v.id} className="payment-row">
               <Link to={`/zabieg/${v.id}`} className="payment-main">
                 <span className="payment-head">
-                  <strong>{formatPln(v.amount ?? 0)}</strong>
+                  <strong>{formatPln(onAccount(v))}</strong>
                   {v.payMethod && <PayBadge method={v.payMethod} />}
                 </span>
                 <span>
@@ -503,7 +506,7 @@ export function PaymentsPage() {
                 </span>
                 <span className="row-sub">
                   {formatDate(v.doneOn ?? v.start)} · {v.technicianName || 'technik'} · {orderAddress(order)}
-                  {order.invoice !== 'brak' ? ` · ${INVOICES[order.invoice]}` : ''}
+                  {order.invoice !== 'brak' ? ` · ${invoiceLabel(order)}` : ''}
                 </span>
                 {v.paymentCheckedAt && (
                   <span className="row-sub">

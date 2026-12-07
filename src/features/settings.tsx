@@ -45,7 +45,7 @@ import type { CompanySettings } from '../data/types';
 import { formatPhoneInput, formatPostalInput, isValidNip } from '../lib/validators';
 import { formatAccount, isValidAccount } from '../data/card';
 import { isSyncConfigured } from '../data/sync/config';
-import { BUILDINGS, INVOICES, orderAddress, PAY_NAMES, pestName } from '../data/texts';
+import { BUILDINGS, invoiceLabel, orderAddress, payText, pestName } from '../data/texts';
 import type { BaseRecord } from '../data/types';
 import { csvBlob, csvMoney } from '../lib/csv';
 import { formatDate, formatInstant } from '../lib/dates';
@@ -722,8 +722,8 @@ export function BackupPage() {
               orderAddress(o),
               BUILDINGS[o.building],
               pestName(o),
-              INVOICES[o.invoice],
-              v.payMethod ? PAY_NAMES[v.payMethod] : '',
+              invoiceLabel(o),
+              payText(v),
               v.amount !== null ? csvMoney(v.amount) : '',
               csvMoney(v.bonus),
               o.pink ? 'tak' : '',

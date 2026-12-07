@@ -202,7 +202,8 @@ export async function finishVisit(id: string, input: FinishInput): Promise<{ nex
     const visit = await visits.get(id);
     if (!visit || visit.deletedAt) throw new DomainError('Nie znaleziono zabiegu.');
     const all = await orderVisits(visit.orderId);
-    const later = all.find((v) => v.seq === visit.seq + 1 && v.status !== 'odwolany' && !v.complaintOf);
+    // Kolejny zabieg już jest (II, a czasem od razu III): najbliższy z wyższym numerem zostaje, nic nowego nie powstaje.
+    const later = all.filter((v) => v.seq > visit.seq && v.status !== 'odwolany' && !v.complaintOf).sort((a, b) => a.seq - b.seq)[0];
 
     let next: Visit | null = later ?? null;
     let bonus = 0;

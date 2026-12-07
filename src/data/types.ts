@@ -190,7 +190,10 @@ export type BuildingType = 'dom' | 'blizniak' | 'blok';
 export type PestCategory = 'karaluchy' | 'chrzaszczowate' | 'pluskwy' | 'pchly' | 'gryzonie' | 'inne';
 /** Dokument dla klienta: bez dokumentu, paragon (na e-mail), faktura imienna albo faktura VAT. */
 export type InvoiceType = 'brak' | 'paragon' | 'imienna' | 'vat';
-export type PayMethod = 'gotowka' | 'blik' | 'przelew';
+/** Forma płatności w raportach: gotówka, BLIK, przelew. */
+export type PayBucket = 'gotowka' | 'blik' | 'przelew';
+/** Forma płatności zabiegu; „gotowka_blik”: część gotówką, część BLIK-iem (kwota BLIK w blikPart). */
+export type PayMethod = PayBucket | 'gotowka_blik';
 /** Rola konta w firmie: admin (szef), technik albo księgowa. */
 export type Role = 'owner' | 'technik' | 'ksiegowosc';
 /** Co robimy w zleceniu: oprysk ciśnieniowy, ULV, zamgławianie, żelowanie, zalanie odpływów. */
@@ -228,6 +231,11 @@ export interface Order extends BaseRecord {
   priceMin: number | null;
   priceMax: number | null;
   invoice: InvoiceType;
+  /**
+   * Faktura imienna z VAT 23%: klient płaci cenę netto + VAT, a firma wystawia paragon (kasa fiskalna) i fakturę
+   * imienną do paragonu. Tylko przy invoice „imienna”.
+   */
+  invoiceVat?: boolean;
   clientName: string;
   email: string;
   nip: string;
@@ -358,6 +366,8 @@ export interface Visit extends BaseRecord {
   payMethod: PayMethod | null;
   /** Kwota pobrana od klienta, w groszach. */
   amount: number | null;
+  /** Płatność „gotówka + BLIK”: ile z kwoty BLIK-iem (grosze); reszta gotówką. */
+  blikPart?: number | null;
   interview: Interview;
   treatments: string[];
   places: string[];

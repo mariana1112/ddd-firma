@@ -155,7 +155,7 @@ describe('przegląd: 10 przebiegów zlecenia na różnych ustawieniach', () => {
       const report = buildReport(periodOf('dzien', day), { visits: all, orders: [order], expenses: [], trips: [] });
       expect(report.turnover).toBe(paysNow ? amount : 0);
       expect(report.unpaid).toBe(paysNow ? 0 : 1);
-      if (paysNow) expect(report.byMethod[method]).toBe(amount);
+      if (paysNow) expect((report.byMethod as Record<string, number>)[method]).toBe(amount);
       expect(report.cashForBoss).toBe(paysNow && method === 'gotowka' ? amount : 0);
       expect(reportText(report, { technician: 'Maurycy', bossGenitive: 'Piotrka' }).length).toBeGreaterThan(10);
 

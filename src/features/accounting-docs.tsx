@@ -3,12 +3,12 @@ import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { orderCode, roman, visitLabel } from '../data/codes';
 import { accountingDocs, docsIssued, docsToIssue, protocolVisits, setInvoiceIssued, setProtocolDone, waitingDays, type AccountingDoc, type DocKind } from '../data/doc-queue';
-import { documentWord } from '../data/invoice';
+import { documentWord, receiptAndInvoice, withVat } from '../data/invoice';
 import { orderMatches } from '../data/order-search';
 import { formatPln } from '../data/reports';
 import { orders, visits } from '../data/repo';
 import { getCompany, getRegions, VAT_RATE } from '../data/settings';
-import { INVOICES, invoiceCopy, orderAddress, PAY_NAMES, pestName, serviceName, workSummary } from '../data/texts';
+import { INVOICES, invoiceCopy, invoiceLabel, orderAddress, payText, pestName, serviceName, workSummary } from '../data/texts';
 import { formatDate, todayWarsaw } from '../lib/dates';
 import { protocolDocument } from '../pdf/documents';
 import { renderPdf } from '../pdf/render';
@@ -28,7 +28,7 @@ type KindFilter = 'wszystkie' | DocKind;
 function docName(d: AccountingDoc): string {
   if (d.kind === 'protokol') return 'Protokół';
   if (d.correction) return 'Korekta faktury';
-  return INVOICES[d.order.invoice];
+  return invoiceLabel(d.order);
 }
 
 const docLink = (d: AccountingDoc): string =>
@@ -172,6 +172,7 @@ export function InvoiceDocPage() {
   const doc = documentWord(order.invoice);
   const code = visitLabel(order, visit);
   const vat = order.invoice === 'vat';
+  const gross23 = withVat(order);
   const paragon = order.invoice === 'paragon';
   const gross = visit.amount ?? 0;
   const net = Math.round((gross * 100) / (100 + VAT_RATE));
@@ -179,7 +180,7 @@ export function InvoiceDocPage() {
   const holder = vat ? (order.invoiceName ?? '').trim() || order.clientName : order.clientName;
   const address = order.invoiceAddress.trim() || [orderAddress(order), order.postalCode].filter(Boolean).join(', ');
   const money = (grosze: number) => formatPln(grosze).replace(/\s?zł$/, '');
-  const title = (visit.amount ?? 0) < 0 ? 'Korekta faktury' : INVOICES[order.invoice];
+  const title = (visit.amount ?? 0) < 0 ? 'Korekta faktury' : receiptAndInvoice(order) ? 'Faktura imienna z VAT' : INVOICES[order.invoice];
 
   const issue = () =>
     run(async () => {
@@ -200,6 +201,14 @@ export function InvoiceDocPage() {
         <div className="notice notice-warn">
           <Icon name="alert" />
           <span>Brak e-maila do paragonu. Zapytaj technika.</span>
+        </div>
+      )}
+      {receiptAndInvoice(order) && (
+        <div className="notice notice-info">
+          <Icon name="receipt" />
+          <span>
+            Klient chce fakturę imienną z VAT 23%: wystaw <strong>paragon i fakturę imienną do paragonu</strong>.
+          </span>
         </div>
       )}
       {(visit.amount ?? 0) < 0 && (
@@ -232,7 +241,7 @@ export function InvoiceDocPage() {
         {order.email.trim() && <CopyRow label="E-mail" value={order.email.trim()} />}
         <CopyRow label="Usługa" value={serviceName(order, visit, code).replace(/^\p{L}/u, (c) => c.toUpperCase())} />
         {visit.doneOn && <CopyRow label="Data wykonania" value={formatDate(visit.doneOn)} />}
-        {vat ? (
+        {gross23 ? (
           <>
             <CopyRow label="Brutto" value={formatPln(gross)} copyValue={money(gross)} />
             <CopyRow label="Netto" value={formatPln(net)} copyValue={money(net)} />
@@ -241,7 +250,7 @@ export function InvoiceDocPage() {
         ) : (
           <CopyRow label="Kwota" value={formatPln(gross)} copyValue={money(gross)} />
         )}
-        <Info label="Płatność">{visit.payMethod ? `${PAY_NAMES[visit.payMethod]}, zapłacono` : 'nie wpisano'}</Info>
+        <Info label="Płatność">{visit.payMethod ? `${payText(visit)}, zapłacono` : 'nie wpisano'}</Info>
       </Group>
       <button type="button" className="btn btn-block" onClick={() => void copy(invoiceCopy(order, visit, VAT_RATE, code))}>
         <Icon name="copy" /> Kopiuj wszystkie dane

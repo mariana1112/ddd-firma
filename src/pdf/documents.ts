@@ -5,7 +5,7 @@ import type { Content, TableCell, TDocumentDefinitions } from 'pdfmake/interface
 import { FIRST_PAGE_ROWS, NEXT_PAGE_ROWS, paginate, romanMonth, type DriverSummary, type MileageEntry } from '../data/mileage';
 import { byTechnician, formatPln, PAY_METHODS, periodTitle, type Report } from '../data/reports';
 import { COMPANY_NAME } from '../data/settings';
-import { BUILDINGS, floorText, INVOICES, interviewLines, orderAddress, PAY_NAMES, pestName, priceRange, workSummary } from '../data/texts';
+import { BUILDINGS, floorText, interviewLines, invoiceLabel, orderAddress, PAY_NAMES, payText, pestName, priceRange, workSummary } from '../data/texts';
 import { scopeText, visitPrice } from '../data/visit-terms';
 import type { CompanySettings, Order, TripKind, Visit } from '../data/types';
 import { formatDate, formatTerm } from '../lib/dates';
@@ -106,7 +106,7 @@ export function reportDocument(report: Report, names: { technician: string; boss
                 order ? visitLabel(order, visit) : '—',
                 order ? `${orderAddress(order)}\n${pestName(order)}, zabieg ${roman(visit.seq)}${complaintText(visit) ? `\n${complaintText(visit).replace(/^r/, 'R')}` : ''}` : '—',
                 order?.clientName ?? '—',
-                visit.payMethod ? PAY_NAMES[visit.payMethod] : '—',
+                visit.payMethod ? payText(visit) : '—',
                 right(visit.amount ? formatPln(visit.amount) : '—'),
               ]),
             ],
@@ -593,7 +593,7 @@ export function orderDocument(order: Order, visits: Visit[], opts: { vatRate: nu
   const flatParts = order.building === 'blok'
     ? [order.flatNo.trim() && `mieszkanie ${order.flatNo.trim()}`, order.staircase.trim() && `klatka ${order.staircase.trim()}`, floorText(order.floor)].filter(Boolean).join(', ')
     : '';
-  const price = priceRange({ priceMin: order.priceMin, priceMax: order.priceMax, invoice: order.invoice }, opts.vatRate);
+  const price = priceRange({ priceMin: order.priceMin, priceMax: order.priceMax, invoice: order.invoice, invoiceVat: order.invoiceVat }, opts.vatRate);
   const sorted = [...visits].sort((a, b) => a.seq - b.seq);
   const paid = sorted.filter((v) => v.status === 'wykonany' && v.amount !== null).reduce((sum, v) => sum + (v.amount ?? 0), 0);
   const when = (v: Visit) => (v.status === 'wykonany' ? formatDate(v.doneOn ?? v.start) : v.start ? formatTerm(v.start) : 'nieumówiony');
@@ -608,7 +608,7 @@ export function orderDocument(order: Order, visits: Visit[], opts: { vatRate: nu
         ['Imię i nazwisko / firma', order.clientName],
         ['Telefon', order.phones.map((p) => `${p.number}${p.label ? ` (${p.label})` : ''}`).join(', ')],
         ['E-mail', order.email],
-        ['Dokument', INVOICES[order.invoice]],
+        ['Dokument', invoiceLabel(order)],
         ['Dane do faktury', order.invoice === 'vat' ? [order.invoiceName ?? '', order.nip && `NIP ${order.nip}`].filter(Boolean).join(', ') : ''],
         ['Protokół', order.protocol ? 'Tak' : 'Nie'],
         ['Adres do faktury', order.invoice === 'vat' || order.invoice === 'imienna' ? order.invoiceAddress : ''],
@@ -656,7 +656,7 @@ export function orderDocument(order: Order, visits: Visit[], opts: { vatRate: nu
       ...sorted
         .filter((v) => v.status !== 'odwolany')
         .flatMap((v): Content[] => {
-          const vp = priceRange({ ...visitPrice(v, order), invoice: order.invoice }, opts.vatRate);
+          const vp = priceRange({ ...visitPrice(v, order), invoice: order.invoice, invoiceVat: order.invoiceVat }, opts.vatRate);
           const rows: Array<[string, string]> = [
             ['Stan', VISIT_STATUS[v.status]],
             ['Termin', when(v)],
@@ -669,7 +669,7 @@ export function orderDocument(order: Order, visits: Visit[], opts: { vatRate: nu
             ['Do uszczelnienia', (v.sealing ?? []).join(', ')],
             ['Zastano', v.findings],
             ['Problemy', v.problems],
-            ['Płatność', v.status === 'wykonany' && v.amount !== null ? `${formatPln(v.amount)}${v.payMethod ? `, ${PAY_NAMES[v.payMethod]}` : ''}` : ''],
+            ['Płatność', v.status === 'wykonany' && v.amount !== null ? `${formatPln(v.amount)}${v.payMethod ? `, ${payText(v)}` : ''}` : ''],
           ];
           const interview = interviewLines(v.interview);
           return [

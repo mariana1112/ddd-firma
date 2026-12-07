@@ -1,6 +1,6 @@
 import { roman } from '../data/codes';
 import { normalizeInterview } from '../data/interview';
-import { INVOICES, PAY_NAMES, priceRange, workHours, workSummary } from '../data/texts';
+import { invoiceLabel, payText, priceRange, workHours, workSummary } from '../data/texts';
 import { scopeText, visitPrice } from '../data/visit-terms';
 import type { Order, Visit } from '../data/types';
 import { formatDate, formatTerm } from '../lib/dates';
@@ -28,8 +28,8 @@ export function VisitSummary(props: { order: Order; visit: Visit; vatRate: numbe
   const { order, visit, later } = props;
   const i = normalizeInterview(visit.interview);
   const yes = (v: string) => (v === 'tak' ? 'Tak' : v === 'nie' ? 'Nie' : '');
-  const agreed = priceRange({ ...visitPrice(visit, order), invoice: order.invoice }, props.vatRate);
-  const pay = visit.amount !== null ? `${moneyToInput(visit.amount)} zł${visit.payMethod ? `, ${PAY_NAMES[visit.payMethod]}` : ''}` : 'Nie zapisano';
+  const agreed = priceRange({ ...visitPrice(visit, order), invoice: order.invoice, invoiceVat: order.invoiceVat }, props.vatRate);
+  const pay = visit.amount !== null ? `${moneyToInput(visit.amount)} zł${visit.payMethod ? `, ${payText(visit)}` : ''}` : 'Nie zapisano';
 
   return (
     <>
@@ -38,7 +38,7 @@ export function VisitSummary(props: { order: Order; visit: Visit; vatRate: numbe
         <Info label="Co pryskano">{scopeText(visit.scope)}</Info>
         {agreed && <Info label="Ustalona cena">{agreed.net}</Info>}
         <Info label="Płatność">{pay}</Info>
-        {order.invoice !== 'brak' && <Info label="Dokument">{INVOICES[order.invoice]}</Info>}
+        {order.invoice !== 'brak' && <Info label="Dokument">{invoiceLabel(order)}</Info>}
         {visit.bonus > 0 && <Info label="Premia">{`${moneyToInput(visit.bonus)} zł`}</Info>}
         <Info label="Zabieg">{workSummary(visit) || 'Nie zaznaczono'}</Info>
         {visit.sealing && visit.sealing.length > 0 && <Info label="Do uszczelnienia">{visit.sealing.join(', ')}</Info>}

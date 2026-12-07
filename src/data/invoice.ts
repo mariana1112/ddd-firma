@@ -28,6 +28,15 @@ export function invoiceMissing(order: Pick<Order, 'invoice' | 'invoiceName' | 'n
   return missing;
 }
 
+/** Cena z VAT 23% (klient płaci netto + VAT): faktura VAT albo faktura imienna z VAT. */
+export const withVat = (order: Pick<Order, 'invoice'> & { invoiceVat?: boolean }): boolean => order.invoice === 'vat' || (order.invoice === 'imienna' && Boolean(order.invoiceVat));
+
+/** Rodzaj faktury do pokazywania cen (netto + brutto): faktura imienna z VAT liczy ceny jak faktura VAT. */
+export const priceInvoice = (order: Pick<Order, 'invoice'> & { invoiceVat?: boolean }): Order['invoice'] => (withVat(order) ? 'vat' : order.invoice);
+
+/** Faktura imienna z VAT: wystawiamy paragon i fakturę imienną do paragonu. */
+export const receiptAndInvoice = (order: Pick<Order, 'invoice'> & { invoiceVat?: boolean }): boolean => order.invoice === 'imienna' && Boolean(order.invoiceVat);
+
 /** Nazwa dokumentu w zdaniu: „Faktura”/„faktury” albo „Paragon”/„paragonu” (paragon przy InvoiceType „paragon”). */
 export function documentWord(invoice: Order['invoice']): { name: string; of: string; issued: string; plural: string } {
   return invoice === 'paragon'

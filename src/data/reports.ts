@@ -1,7 +1,9 @@
 // Raporty dzienne, tygodniowe i miesięczne. Czyste funkcje: dostają rekordy, zwracają wynik.
 import { addDays, addMonths, formatMonth, monthOf } from '../lib/dates';
-import type { Expense, Order, PayMethod, Trip, Visit } from './types';
+import type { Expense, Order, PayBucket, Trip, Visit } from './types';
 import { complaintText } from './codes';
+import { payParts, payPart } from './pay';
+import { withVat } from './invoice';
 
 export type PeriodKind = 'dzien' | 'tydzien' | 'miesiac';
 
@@ -66,7 +68,7 @@ export function costLines(expenses: Array<Pick<Expense, 'category' | 'descriptio
   return [...lines.values()];
 }
 
-export const PAY_METHODS: PayMethod[] = ['gotowka', 'blik', 'przelew'];
+export const PAY_METHODS: PayBucket[] = ['gotowka', 'blik', 'przelew'];
 
 export interface DayAmounts {
   date: string;
@@ -81,7 +83,7 @@ export interface Report {
   activeFrom: string;
   activeTo: string;
   turnover: number;
-  byMethod: Record<PayMethod, number>;
+  byMethod: Record<PayBucket, number>;
   /** Koszty z okresu (bez premii), w groszach. */
   costs: number;
   costLines: CostLine[];
@@ -116,7 +118,7 @@ export function buildReport(
   const expenses = data.expenses.filter((e) => inPeriod(e.date, period)).sort((a, b) => a.date.localeCompare(b.date));
   const trips = data.trips.filter((t) => inPeriod(t.date, period));
 
-  const byMethod: Record<PayMethod, number> = { gotowka: 0, blik: 0, przelew: 0 };
+  const byMethod: Record<PayBucket, number> = { gotowka: 0, blik: 0, przelew: 0 };
   const dayMap = new Map<string, DayAmounts>();
   let unpaid = 0;
   for (const v of done) {
@@ -125,9 +127,12 @@ export function buildReport(
       if (v.complaintKind !== 'gratis') unpaid++;
       continue;
     }
-    byMethod[v.payMethod] += v.amount;
+    // „Gotówka + BLIK”: każda część do swojej formy (np. 150 zł = 100 zł gotówka i 50 zł BLIK).
     const day = dayMap.get(v.doneOn!) ?? { date: v.doneOn!, gotowka: 0, blik: 0, przelew: 0 };
-    day[v.payMethod] += v.amount;
+    for (const [method, amount] of payParts(v)) {
+      byMethod[method] += amount;
+      day[method] += amount;
+    }
     dayMap.set(v.doneOn!, day);
   }
   const costs = expenses.reduce((s, e) => s + e.amount, 0);
@@ -182,7 +187,7 @@ export function orderBonuses(orders: Order[], visits: Visit[], technicianId: str
 // ---------- Tekst rozliczenia ----------
 
 const WEEKDAYS = ['Pn', 'Wt', 'Śr', 'Cz', 'Pt', 'So', 'Nd'];
-const METHOD_NAMES: Record<PayMethod, string> = { gotowka: 'gotówka', blik: 'blik', przelew: 'przelew' };
+const METHOD_NAMES: Record<PayBucket, string> = { gotowka: 'gotówka', blik: 'blik', przelew: 'przelew' };
 
 /** 534800 -> "5 348 zł", 534850 -> "5 348,50 zł". */
 export function formatPln(grosze: number): string {
@@ -224,7 +229,7 @@ export interface WeekPart {
   /** Dni w rozliczeniu: od pierwszego do ostatniego dnia z pracą, a bez pracy dni robocze tygodnia. */
   from: string;
   to: string;
-  byMethod: Record<PayMethod, number>;
+  byMethod: Record<PayBucket, number>;
 }
 
 /**
@@ -243,7 +248,7 @@ export function monthWeeks(r: Report): WeekPart[] {
     const friday = addDays(monday, 4);
     const workdaysTo = friday < to ? friday : to;
     if (active.length > 0 || from <= workdaysTo) {
-      const byMethod: Record<PayMethod, number> = { gotowka: 0, blik: 0, przelew: 0 };
+      const byMethod: Record<PayBucket, number> = { gotowka: 0, blik: 0, przelew: 0 };
       for (const d of days) for (const m of PAY_METHODS) byMethod[m] += d[m];
       weeks.push({ from: active[0] ?? from, to: active.at(-1) ?? workdaysTo, byMethod });
     }
@@ -256,13 +261,13 @@ export function monthWeeks(r: Report): WeekPart[] {
  * Wspólne nazwy we wszystkich rozliczeniach (dzień, tydzień, miesiąc), żeby nie było raz „Bliki”, raz „Blik”:
  * formy płatności „Gotówka”, „Blik”, „Przelew”, premia „Premia”, sekcje „Dane szczegółowe … w tym:”.
  */
-const LABEL: Record<PayMethod, string> = { gotowka: 'Gotówka', blik: 'Blik', przelew: 'Przelew' };
+const LABEL: Record<PayBucket, string> = { gotowka: 'Gotówka', blik: 'Blik', przelew: 'Przelew' };
 
 /** „Gotówka - 1 100 zł”, „Blik - 800 zł”, „Przelew - 350 zł”. */
 const methodLines = (r: Report): string[] => PAY_METHODS.map((m) => `${LABEL[m]} - ${textPln(r.byMethod[m])}`);
 
 /** „Dane szczegółowe blik 800 zł w tym:”. */
-const detailTitle = (r: Report, m: PayMethod) => `Dane szczegółowe ${METHOD_NAMES[m]} ${textPln(r.byMethod[m])} w tym:`;
+const detailTitle = (r: Report, m: PayBucket) => `Dane szczegółowe ${METHOD_NAMES[m]} ${textPln(r.byMethod[m])} w tym:`;
 
 /** Koszty razem z premią, każdy wiersz „Nazwa: kwota”. */
 function costBlock(r: Report): string[] {
@@ -292,13 +297,15 @@ function dailyText(r: Report, bossGenitive: string): string[] {
     resultLine(r, bossGenitive),
   ];
   for (const method of PAY_METHODS) {
-    const paid = r.visits.filter(({ visit }) => visit.payMethod === method && visit.amount);
+    const paid = r.visits.filter(({ visit }) => payPart(visit, method) !== 0);
     lines.push('', detailTitle(r, method));
     if (paid.length === 0) lines.push('Brak');
     paid.forEach(({ visit, order }, i) => {
-      const gross = order?.invoice === 'vat' ? ' brutto' : '';
+      const gross = order && withVat(order) ? ' brutto' : '';
       const complaint = complaintText(visit) ? ` (${complaintText(visit)})` : '';
-      lines.push(`${i + 1}. ${textPln(visit.amount!)}${gross}${complaint}${order ? `, ${reportAddress(order)}` : ''}`);
+      // Część płatności „gotówka + BLIK”: kwota tej formy i cała płatność w nawiasie.
+      const split = visit.payMethod === 'gotowka_blik' ? ` (z ${textPln(visit.amount!)}: gotówka + blik)` : '';
+      lines.push(`${i + 1}. ${textPln(payPart(visit, method))}${gross}${split}${complaint}${order ? `, ${reportAddress(order)}` : ''}`);
     });
   }
   return lines;

@@ -238,19 +238,26 @@ export function WeekPreview(props: {
 }
 
 /**
- * Podgląd tygodnia zwinięty pod „Podgląd kalendarza”: rozwija się dopiero po kliknięciu (i dopiero wtedy wczytuje
- * zabiegi). Nowe zlecenie (krok „Termin”) i „Umów kolejny zabieg”.
+ * „Podgląd kalendarza”: tydzień otwiera się w osobnym okienku (nad formularzem), żeby nie wydłużać ekranu. Wybrany
+ * termin (dotknięcie, przeciągnięcie) wraca do formularza; „Gotowe” zamyka okienko.
  */
 export function WeekPeek(props: Parameters<typeof WeekPreview>[0]) {
   const [open, setOpen] = useState(false);
   return (
-    <details className="more-actions calendar-peek" onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>Podgląd kalendarza</summary>
-      {open && (
-        <div className="calendar-peek-body">
-          <WeekPreview {...props} />
-        </div>
-      )}
-    </details>
+    <>
+      <button type="button" className="btn btn-block calendar-peek-btn" onClick={() => setOpen(true)}>
+        <Icon name="calendar" /> Podgląd kalendarza
+      </button>
+      <Sheet open={open} title="Podgląd kalendarza" onClose={() => setOpen(false)}>
+        {open && (
+          <div className="form">
+            <WeekPreview {...props} />
+            <button type="button" className="btn btn-primary btn-block" onClick={() => setOpen(false)}>
+              <Icon name="check" /> Gotowe
+            </button>
+          </div>
+        )}
+      </Sheet>
+    </>
   );
 }

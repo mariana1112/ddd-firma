@@ -15,12 +15,14 @@ import { getAppSettings, getCompany, getUiSyncState, type AppSettings } from '..
 import { restoreRecord } from '../data/domain';
 import { formatAccount } from '../data/card';
 import { formatPln } from '../data/reports';
+import { splitValid } from '../data/pay';
 import { VAT_RATE } from '../data/settings';
 import type { CompanySettings } from '../data/types';
 import { CopyRow } from './card';
 import {
   INVOICES,
   PAY_NAMES,
+  invoiceLabel,
   PINK_PLACEHOLDER,
   pestName,
   priceRange,
@@ -38,7 +40,7 @@ import { ContactBar, useCallPicker, PinkBadge, SmsSheet, VisitBadge, visitWhen, 
 import { doneMethods, EXTRA_TREATMENTS, METHOD_LABEL, methodOf, recommendationsFor, SEALING_OPTIONS, methodNames } from '../data/methods';
 import { Photos } from './photos';
 import { AssignSheet } from './assign';
-import { documentWord, INVOICE_FIELD_LABEL, invoiceMissing, type InvoiceField } from '../data/invoice';
+import { documentWord, INVOICE_FIELD_LABEL, invoiceMissing, priceInvoice, receiptAndInvoice, withVat, type InvoiceField } from '../data/invoice';
 import { isValidNip } from '../lib/validators';
 import { VisitSummary } from './visit-summary';
 import { WeekPeek } from './week-preview';
@@ -216,7 +218,21 @@ function InvoiceData({ order, alert, onSave }: { order: Order; alert: boolean; o
           />
         </>
       ) : (
-        <OrderField label="Imię i nazwisko" value={order.clientName} missing={flag('clientName')} onSave={(clientName) => onSave({ clientName })} />
+        <>
+          <label className="check">
+            <input type="checkbox" checked={Boolean(order.invoiceVat)} onChange={(e) => onSave({ invoiceVat: e.target.checked })} />
+            Z VAT 23% (klient płaci cenę + 23%)
+          </label>
+          {receiptAndInvoice(order) && (
+            <p className="notice notice-info">
+              <Icon name="receipt" />
+              <span>
+                Wystawiamy <strong>paragon i fakturę imienną</strong> (do paragonu). Klient płaci cenę z VAT 23%.
+              </span>
+            </p>
+          )}
+          <OrderField label="Imię i nazwisko" value={order.clientName} missing={flag('clientName')} onSave={(clientName) => onSave({ clientName })} />
+        </>
       )}
       <OrderField label="E-mail" value={order.email} inputMode="email" missing={flag('email')} onSave={(email) => onSave({ email })} />
       <OrderField label="Adres do faktury (puste: adres zlecenia)" value={order.invoiceAddress} missing={false} onSave={(invoiceAddress) => onSave({ invoiceAddress })} />
@@ -257,13 +273,57 @@ function DescriptionForm({ order, visit, onDone }: { order: Order; visit: Visit;
  * płatność jest przyjęta, i otwiera arkusz z kwotą, formą, protokołem i fakturą.
  */
 /** „gotówka”, „BLIK”, „przelew” w zdaniu. */
-const payWord = (m: PayMethod) => (m === 'blik' ? 'BLIK' : PAY_NAMES[m].toLowerCase());
+const payWord = (m: PayMethod) => (m === 'blik' ? 'BLIK' : m === 'gotowka_blik' ? 'gotówka + BLIK' : PAY_NAMES[m].toLowerCase());
+
+/** Formy płatności do wyboru; „Gotówka + BLIK”: część gotówką, część BLIK-iem. */
+const PAY_CHOICES: PayMethod[] = ['gotowka', 'blik', 'przelew', 'gotowka_blik'];
+
+/**
+ * „Gotówka + BLIK”: ile klient zapłacił BLIK-iem; reszta kwoty to gotówka (pokazana pod polem). Zapis po chwili bez
+ * pisania i po wyjściu z pola (delay 0: od razu, np. w arkuszu z przyciskiem „Zapisz”).
+ */
+function BlikSplit(props: { total: number | null; value: number | null; missing?: boolean; delay?: number; onSave: (value: number | null) => void }) {
+  const [text, setText] = useState(props.value ? moneyToInput(props.value).replace(/,00$/, '') : '');
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const value = text.trim() ? parseMoney(text) : null;
+  const tooBig = value !== null && props.total !== null && value >= props.total;
+  const bad = text.trim() !== '' && (value === null || value <= 0 || tooBig);
+  const cash = props.total && value && !bad ? props.total - value : null;
+  const commit = (raw: string) => {
+    clearTimeout(timer.current);
+    const v = raw.trim() ? parseMoney(raw) : null;
+    if (raw.trim() && v === null) return;
+    if (v !== props.value) props.onSave(v);
+  };
+  return (
+    <Field
+      label="Z tego BLIK (zł)"
+      error={bad ? (tooBig ? 'BLIK musi być mniejszy niż cała kwota' : 'Podaj kwotę BLIK, np. 50') : props.missing && !text.trim() ? 'Wpisz, ile klient zapłacił BLIK-iem' : undefined}
+      hint={cash !== null ? `Gotówką: ${formatPln(cash)}` : 'Reszta kwoty to gotówka.'}
+    >
+      <input
+        inputMode="decimal"
+        autoComplete="off"
+        value={text}
+        placeholder="Np. 50"
+        onChange={(e) => {
+          setText(e.target.value);
+          const raw = e.target.value;
+          clearTimeout(timer.current);
+          if ((props.delay ?? 500) === 0) commit(raw);
+          else timer.current = setTimeout(() => commit(raw), props.delay ?? 500);
+        }}
+        onBlur={() => commit(text)}
+      />
+    </Field>
+  );
+}
 
 function PayCard({ visit, order, onOpen }: { visit: Visit; order: Order; onOpen: () => void }) {
   // Zabieg gratis (reklamacja): klient nie płaci, karta otwiera tylko dokumenty.
   const free = visit.complaintKind === 'gratis';
   const paid = free || Boolean(visit.payMethod && visit.amount);
-  const docs = [order.invoice !== 'brak' && INVOICES[order.invoice], order.protocol && 'Protokół'].filter(Boolean).join(', ');
+  const docs = [order.invoice !== 'brak' && invoiceLabel(order), order.protocol && 'Protokół'].filter(Boolean).join(', ');
   return (
     <button type="button" className={paid ? 'pay-card pay-card-paid' : 'pay-card'} onClick={onOpen}>
       <Icon name={paid ? 'check' : 'wallet'} size={22} />
@@ -282,7 +342,7 @@ function PayCard({ visit, order, onOpen }: { visit: Visit; order: Order; onOpen:
  */
 function agreedAmounts(visit: Visit, order: Order): number[] {
   const agreed = visitPrice(visit, order);
-  const vat = order.invoice === 'vat';
+  const vat = withVat(order);
   return [...new Set([agreed.priceMin, agreed.priceMax].filter((x): x is number => typeof x === 'number' && x > 0).map((x) => (vat ? Math.round((x * (100 + VAT_RATE)) / 100) : x)))];
 }
 
@@ -300,13 +360,14 @@ function PaySheet(props: {
 }) {
   const { visit, order, company } = props;
   const { run, toast } = useFeedback();
-  // Klient płaci brutto: przy fakturze VAT podpowiedzi to ustalona cena z VAT.
-  const vat = order.invoice === 'vat';
+  // Klient płaci brutto: przy fakturze VAT (i imiennej z VAT) podpowiedzi to ustalona cena z VAT.
+  const vat = withVat(order);
   const options = agreedAmounts(visit, order);
   const toText = (grosze: number) => moneyToInput(grosze).replace(/,00$/, '');
   // Przy widełkach od razu górna granica (najczęściej tyle klient płaci); kwotę można zmienić albo wybrać dolną.
   const [text, setText] = useState(() => (visit.amount ? toText(visit.amount) : options.length ? toText(Math.max(...options)) : ''));
   const [method, setMethod] = useState<PayMethod | null>(visit.payMethod);
+  const [blikPart, setBlikPart] = useState<number | null>(visit.blikPart ?? null);
   const [tried, setTried] = useState(false);
   const free = visit.complaintKind === 'gratis';
   const value = parseMoney(text);
@@ -322,7 +383,8 @@ function PaySheet(props: {
       }
       setTried(true);
       if (!method || !value || value > MAX_VISIT_AMOUNT) return;
-      await visits.update(visit.id, { payMethod: method, amount: value });
+      if (!splitValid({ payMethod: method, amount: value, blikPart })) return;
+      await visits.update(visit.id, { payMethod: method, amount: value, blikPart: method === 'gotowka_blik' ? blikPart : null });
       toast(`Płatność zapisana: ${formatPln(value)}, ${payWord(method)}`);
       props.onClose();
       props.onSaved?.();
@@ -353,7 +415,7 @@ function PaySheet(props: {
       )}
       <span className="field-label">Forma płatności</span>
       <div className="pay-choice">
-        {(['gotowka', 'blik', 'przelew'] as PayMethod[]).map((m) => (
+        {PAY_CHOICES.map((m) => (
           <button
             key={m}
             type="button"
@@ -366,6 +428,7 @@ function PaySheet(props: {
         ))}
       </div>
       {tried && !method && <span className="field-message">Wybierz formę płatności</span>}
+      {method === 'gotowka_blik' && <BlikSplit total={value} value={blikPart} missing={tried} delay={0} onSave={setBlikPart} />}
       </>
       )}
       {method === 'przelew' && company.bankAccount.trim() && (
@@ -373,7 +436,7 @@ function PaySheet(props: {
           <CopyRow label="Numer konta do przelewu" value={formatAccount(company.bankAccount)} copyValue={company.bankAccount.replace(/\s/g, '')} />
         </div>
       )}
-      {method === 'blik' && company.blikPhone?.trim() && (
+      {(method === 'blik' || method === 'gotowka_blik') && company.blikPhone?.trim() && (
         <div className="pay-details">
           <CopyRow label="BLIK na telefon" value={company.blikPhone.trim()} copyValue={company.blikPhone.replace(/\s/g, '')} />
         </div>
@@ -660,7 +723,7 @@ function ComplaintSheet(props: { open: boolean; order: Order; visit: Visit; onCl
           <textarea rows={3} value={note} placeholder="Np. klient zgłosił karaluchy w łazience po 10 dniach" onChange={(e) => setNote(e.target.value)} />
         </Field>
         {kind === 'rabat' && (
-          <Field label={order.invoice === 'vat' ? 'Cena po rabacie (netto, zł)' : 'Cena po rabacie (zł)'}>
+          <Field label={withVat(order) ? 'Cena po rabacie (netto, zł)' : 'Cena po rabacie (zł)'}>
             <input inputMode="decimal" value={price} placeholder="Np. 150" onChange={(e) => setPrice(e.target.value)} />
           </Field>
         )}
@@ -802,7 +865,7 @@ function History({ list, current, order, vatRate }: { list: Visit[]; current: Vi
  */
 function OrderInfo(props: { order: Order; vatRate: number; terms?: string; assigned?: string | null }) {
   const { order } = props;
-  const price = priceRange({ priceMin: order.priceMin, priceMax: order.priceMax, invoice: order.invoice }, props.vatRate);
+  const price = priceRange({ priceMin: order.priceMin, priceMax: order.priceMax, invoice: order.invoice, invoiceVat: order.invoiceVat }, props.vatRate);
   const methods = methodNames(order);
   const invoiceData = order.invoice === 'vat' ? [order.invoiceName, order.nip && `NIP ${order.nip}`, order.invoiceAddress].filter(Boolean).join(', ') : order.invoice === 'imienna' ? order.invoiceAddress : '';
   return (
@@ -817,7 +880,7 @@ function OrderInfo(props: { order: Order; vatRate: number; terms?: string; assig
       <Info label="Szkodnik">{pestName(order)}</Info>
       {order.areaM2 && <Info label="Metraż">{order.areaM2} m²</Info>}
       {props.terms ? <Info label="Zakres i cena">{props.terms}</Info> : price && <Info label="Cena">{price.gross ? `${price.net}\n${price.gross}` : price.net}</Info>}
-      <Info label="Dokument">{INVOICES[order.invoice]}</Info>
+      <Info label="Dokument">{invoiceLabel(order)}</Info>
       {invoiceData && <Info label="Dane do faktury">{invoiceData}</Info>}
       {order.protocol && <Info label="Protokół">Tak</Info>}
       {order.phones
@@ -905,8 +968,9 @@ function FinishSheet(props: {
       {r}
     </label>
   );
-  // Co z kolejnym zabiegiem, technik wybiera sam (nic nie jest zaznaczone z góry); bez wyboru nie da się zakończyć.
-  const [mode, setMode] = useState<NextVisit['mode'] | null>(null);
+  // Co z kolejnym zabiegiem: z góry „Bez zabiegu”; umawianie terminu otwiera osobne okienko.
+  const [mode, setMode] = useState<NextVisit['mode']>('brak');
+  const [booking, setBooking] = useState(false);
   const [date, setDate] = useState(later?.start?.slice(0, 10) ?? '');
   const [time, setTime] = useState(later?.start?.slice(11, 16) ?? visit.start?.slice(11, 16) ?? '10:00');
   // Bez wybranej daty: pierwszy proponowany dzień (8–12 dni po wykonaniu).
@@ -914,9 +978,11 @@ function FinishSheet(props: {
   const [busy, setBusy] = useState(false);
   const nextSeq = visit.seq + 1;
   const booked = later?.start ? later : null;
+  // Kolejny zabieg już jest, ale bez terminu (klient umówi się później): zostaje, nic nowego nie powstaje.
+  const waiting = later && !later.start ? later : null;
   // Zabieg reklamacyjny nie umawia kolejnego zabiegu (ma numer reklamowanego).
   const complaint = Boolean(visit.complaintOf);
-  const ready = complaint || Boolean(booked) || (mode !== null && (mode !== 'umowiony' || Boolean(pickedDate && time)));
+  const ready = complaint || Boolean(booked) || Boolean(waiting) || mode !== 'umowiony' || Boolean(date && time);
 
   return (
     <Sheet open={props.open} title={`Zakończenie zabiegu ${roman(visit.seq)}`} onClose={props.onClose}>
@@ -958,9 +1024,16 @@ function FinishSheet(props: {
               Zabieg {roman(booked.seq)} jest już umówiony: <strong>{formatTerm(booked.start!)}</strong>
             </span>
           </p>
+        ) : waiting ? (
+          <p className="notice notice-info">
+            <Icon name="calendar" />
+            <span>
+              Zabieg {roman(waiting.seq)} już jest na liście: <strong>klient umówi się później</strong>. Termin wpiszesz na jego karcie.
+            </span>
+          </p>
         ) : (
         <div className="field">
-          <span className="field-label">Zabieg {roman(nextSeq)} (wybierz, wymagane)</span>
+          <span className="field-label">Zabieg {roman(nextSeq)}</span>
           <div className="choice">
             {(
               [
@@ -969,38 +1042,58 @@ function FinishSheet(props: {
                 ['umowiony', 'Umawiam teraz'],
               ] as Array<[NextVisit['mode'], string]>
             ).map(([value, label]) => (
-              <button key={value} type="button" className={mode === value ? 'choice-item active' : 'choice-item'} onClick={() => setMode(value)}>
+              <button
+                key={value}
+                type="button"
+                className={mode === value ? 'choice-item active' : 'choice-item'}
+                onClick={() => {
+                  setMode(value);
+                  if (value === 'umowiony') setBooking(true);
+                }}
+              >
                 {label}
               </button>
             ))}
           </div>
+          {mode === 'umowiony' && date && time && (
+            <div className="next-booked">
+              <Icon name="calendar" />
+              <span>
+                Zabieg {roman(nextSeq)}: <strong>{formatTerm(`${date}T${time}`)}</strong>
+              </span>
+              <button type="button" className="btn btn-sm" onClick={() => setBooking(true)}>
+                Zmień
+              </button>
+            </div>
+          )}
         </div>
         )}
-        {!complaint && !booked && mode === 'umowiony' && (
-          <NextDates
-            after={doneOn}
-            backLabel={`Wróć do zakończenia zabiegu ${roman(visit.seq)}`}
-            stay
-            durationMin={visit.durationMin || 60}
-            date={pickedDate}
-            time={time}
-            onPick={(d, t) => {
-              setDate(d);
-              setTime(t);
-            }}
-          />
-        )}
-        {!complaint && !booked && mode === 'umowiony' && (
-          <div className="form-row">
-            <Field label="Data">
-              <input type="date" value={pickedDate} onChange={(e) => setDate(e.target.value)} />
-            </Field>
-            <Field label="Godzina">
-              <TimeSelect value={time} onChange={setTime} />
-            </Field>
-          </div>
-        )}
-        {!ready && mode === null && <p className="field-message">Wybierz, co z zabiegiem {roman(nextSeq)}: bez zabiegu, klient umówi się później albo umawiasz teraz.</p>}
+        {/* Umawianie kolejnego zabiegu w osobnym okienku: propozycje, podgląd kalendarza, data i godzina. */}
+        <Sheet
+          open={booking}
+          title={`Umów zabieg ${roman(nextSeq)}`}
+          onClose={() => {
+            setBooking(false);
+            // Zamknięte bez zapisania terminu: wraca „Bez zabiegu”.
+            if (!date) setMode('brak');
+          }}
+        >
+          {booking && (
+            <BookNext
+              after={doneOn}
+              durationMin={visit.durationMin || 60}
+              backLabel={`Wróć do umawiania zabiegu ${roman(nextSeq)}`}
+              date={pickedDate}
+              time={time}
+              onSave={(d, t) => {
+                setDate(d);
+                setTime(t);
+                setMode('umowiony');
+                setBooking(false);
+              }}
+            />
+          )}
+        </Sheet>
         <button
           type="button"
           className="btn btn-primary btn-block"
@@ -1013,7 +1106,9 @@ function FinishSheet(props: {
               ? { mode: 'brak' }
               : booked
               ? { mode: 'umowiony', start: booked.start!, durationMin: booked.durationMin || visit.durationMin }
-              : mode === 'umowiony' ? { mode, start: `${pickedDate}T${time}`, durationMin: visit.durationMin, terms: t } : mode === 'technik' ? { mode, terms: t } : { mode: 'brak' };
+              : waiting
+              ? { mode: 'technik' }
+              : mode === 'umowiony' ? { mode, start: `${date}T${time}`, durationMin: visit.durationMin, terms: t } : mode === 'technik' ? { mode, terms: t } : { mode: 'brak' };
             await props.onFinish({ recommendations, next, doneOn });
             setBusy(false);
           }}
@@ -1022,6 +1117,39 @@ function FinishSheet(props: {
         </button>
       </div>
     </Sheet>
+  );
+}
+
+/** Termin kolejnego zabiegu w osobnym okienku: propozycje 8–12 dni po zabiegu, podgląd kalendarza, data i godzina. */
+function BookNext(props: { after: string; durationMin: number; backLabel: string; date: string; time: string; onSave: (date: string, time: string) => void }) {
+  const [date, setDate] = useState(props.date);
+  const [time, setTime] = useState(props.time);
+  return (
+    <div className="form">
+      <NextDates
+        after={props.after}
+        backLabel={props.backLabel}
+        stay
+        durationMin={props.durationMin}
+        date={date}
+        time={time}
+        onPick={(d, t) => {
+          setDate(d);
+          setTime(t);
+        }}
+      />
+      <div className="form-row">
+        <Field label="Data">
+          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+        </Field>
+        <Field label="Godzina">
+          <TimeSelect value={time} onChange={setTime} />
+        </Field>
+      </div>
+      <button type="button" className="btn btn-primary btn-block" disabled={!date || !time} onClick={() => props.onSave(date, time)}>
+        <Icon name="check" /> Zapisz termin
+      </button>
+    </div>
   );
 }
 
@@ -1135,11 +1263,14 @@ export function VisitPage() {
   const { visit, order, list, settings, company } = data;
   // Uszczelnienie potwierdzone przy wcześniejszym zabiegu: przy kolejnych już o nie nie pytamy.
   const sealedOn = sealedBefore(visit, list);
-  const later = list.find((v) => v.seq === visit.seq + 1 && v.status !== 'odwolany' && !v.complaintOf);
+  // Kolejny zabieg: najbliższy z wyższym numerem (np. II albo już III), bez odwołanych i reklamacji.
+  const later = list
+    .filter((v) => v.seq > visit.seq && v.status !== 'odwolany' && !v.complaintOf && !v.deletedAt)
+    .sort((a, b) => a.seq - b.seq)[0];
   const phone = order.phones[0];
   // Cena i zakres tego zabiegu; zabiegi sprzed tej opcji mają widełki zlecenia i całe mieszkanie.
   const terms: VisitTerms = { scope: visit.scope ?? { kind: 'calosc', note: '' }, ...visitPrice(visit, order) };
-  const price = priceRange({ ...terms, invoice: order.invoice }, settings.vatRate);
+  const price = priceRange({ ...terms, invoice: order.invoice, invoiceVat: order.invoiceVat }, settings.vatRate);
   const save = (patch: Partial<Visit>) => run(() => visits.update(visit.id, patch));
   // Świeży odczyt z bazy: dwa pola zapisane tuż po sobie nie mogą nadpisać się nawzajem.
   // Zapisy wywiadu idą po kolei: tekst zapisany przy wyjściu z pola i dotknięte zaraz potem Tak/Nie
@@ -1198,7 +1329,7 @@ export function VisitPage() {
       return;
     }
     // Zabieg gratis (reklamacja) kończy się bez płatności.
-    const missing = fresh.complaintKind === 'gratis' ? [] : ([!fresh.payMethod && 'formy płatności', !fresh.amount && 'kwoty'].filter(Boolean) as string[]);
+    const missing = fresh.complaintKind === 'gratis' ? [] : ([!fresh.payMethod && 'formy płatności', !fresh.amount && 'kwoty', fresh.payMethod && fresh.amount && !splitValid(fresh) && 'kwoty BLIK (gotówka + BLIK)'].filter(Boolean) as string[]);
     if (missing.length) {
       setPayAlert(true);
       const ok = await confirm({
@@ -1754,7 +1885,7 @@ export function VisitPage() {
             durationMin={visit.durationMin || 60}
             after={previousVisitDay(list, later?.seq ?? nextVisitSeq(list)) ?? visit.doneOn ?? visit.start?.slice(0, 10) ?? todayWarsaw()}
             initial={proposeTerms(list, order)}
-            invoice={order.invoice}
+            invoice={priceInvoice(order)}
             onSave={(start, durationMin, nextTerms) =>
               run(async () => {
                 const next = await scheduleNextVisit(order.id, { start, durationMin, terms: nextTerms });
@@ -1910,13 +2041,13 @@ export function VisitPage() {
                 </p>
               )}
               <div className="pay-choice">
-                {(['gotowka', 'blik', 'przelew'] as PayMethod[]).map((m) => (
+                {PAY_CHOICES.map((m) => (
                   <button
                     key={m}
                     type="button"
                     className={`pay-option pay-opt-${m}${visit.payMethod === m ? ' active' : ''}${payAlert && !visit.payMethod ? ' missing' : ''}`}
                     aria-pressed={visit.payMethod === m}
-                    onClick={() => save({ payMethod: visit.payMethod === m ? null : m })}
+                    onClick={() => save({ payMethod: visit.payMethod === m ? null : m, ...(m === 'gotowka_blik' ? {} : { blikPart: null }) })}
                   >
                     {PAY_NAMES[m]}
                   </button>
@@ -1927,12 +2058,15 @@ export function VisitPage() {
                   <CopyRow label="Numer konta do przelewu" value={formatAccount(company.bankAccount)} copyValue={company.bankAccount.replace(/\s/g, '')} />
                 </div>
               )}
-              {visit.payMethod === 'blik' && company.blikPhone?.trim() && (
+              {(visit.payMethod === 'blik' || visit.payMethod === 'gotowka_blik') && company.blikPhone?.trim() && (
                 <div className="pay-details">
                   <CopyRow label="BLIK na telefon" value={company.blikPhone.trim()} copyValue={company.blikPhone.replace(/\s/g, '')} />
                 </div>
               )}
-              <AmountField value={visit.amount} options={agreedAmounts(visit, order)} vat={order.invoice === 'vat'} missing={payAlert && !visit.amount} hint={price ? (price.gross ? `Ustalona cena: ${price.net}, ${price.gross}` : `Ustalona cena: ${price.net}`) : undefined} onSave={(amount) => save({ amount })} />
+              <AmountField value={visit.amount} options={agreedAmounts(visit, order)} vat={withVat(order)} missing={payAlert && !visit.amount} hint={price ? (price.gross ? `Ustalona cena: ${price.net}, ${price.gross}` : `Ustalona cena: ${price.net}`) : undefined} onSave={(amount) => save({ amount })} />
+              {visit.payMethod === 'gotowka_blik' && (
+                <BlikSplit total={visit.amount} value={visit.blikPart ?? null} missing={payAlert} onSave={(blikPart) => save({ blikPart })} />
+              )}
               </>
               )}
               <div className="choice">
@@ -2084,7 +2218,7 @@ export function VisitPage() {
           later={later}
           settings={settings}
           initialTerms={later && (later.scope || later.priceMin !== undefined) ? { scope: later.scope ?? { kind: 'calosc', note: '' }, ...visitPrice(later, order) } : proposeTerms(list.filter((v) => v.seq <= visit.seq), order)}
-          invoice={order.invoice}
+          invoice={priceInvoice(order)}
           order={order}
           onFinish={finish}
         />
@@ -2093,7 +2227,7 @@ export function VisitPage() {
         {editingTerms && (
           <EditTerms
             initial={terms}
-            invoice={order.invoice}
+            invoice={priceInvoice(order)}
             onSave={(t) =>
               run(async () => {
                 await visits.update(visit.id, { scope: t.scope, priceMin: t.priceMin, priceMax: t.priceMax });
