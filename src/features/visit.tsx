@@ -1,3 +1,4 @@
+import { NipLookup } from './nip-lookup';
 import { orderCode, roman, visitCode, visitLabel } from '../data/codes';
 import { nextVisitDays, previousVisitDay } from '../data/geo';
 import { NextDates } from './next-dates';
@@ -233,6 +234,7 @@ function InvoiceData({ order, alert, onSave }: { order: Order; alert: boolean; o
             error={order.nip.trim() && !isValidNip(order.nip) ? 'NIP jest niepoprawny' : undefined}
             onSave={(nip) => onSave({ nip })}
           />
+          <NipLookup nip={order.nip} onFill={(c) => onSave({ invoiceName: c.name, invoiceAddress: c.address })} />
         </>
       ) : (
         <>

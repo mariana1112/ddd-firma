@@ -5066,3 +5066,18 @@ dialog.pdf-preview::backdrop {
 .pay-gotowka_blik { color: var(--cash); background: linear-gradient(90deg, var(--cash-soft) 50%, var(--blik-soft) 50%); }
 .pay-choice .pay-option.pay-opt-gotowka_blik { color: var(--blik); box-shadow: inset 0 -4px 0 var(--blik), inset 0 -8px 0 var(--cash); }
 .pay-choice .pay-option.pay-opt-gotowka_blik.active { color: #fff; background: linear-gradient(90deg, #1d7a44 50%, #6b3fb8 50%); border-color: #6b3fb8; box-shadow: 0 0 0 3px rgb(107 63 184 / 35%); }
+
+/* Wyszukiwarka firmy po NIP (biała lista VAT) */
+.nip-lookup {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.nip-lookup .notice {
+  align-self: stretch;
+}
+.nip-found-line {
+  display: block;
+  font-size: 0.85rem;
+}

@@ -1,3 +1,4 @@
+import { NipLookup } from './nip-lookup';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -237,6 +238,11 @@ export function InvoiceDocPage() {
       <Group title={`Dane do ${doc.of}`}>
         {!paragon && <CopyRow label={vat ? 'Nabywca (firma)' : 'Nabywca'} value={holder || '—'} />}
         {vat && order.nip.trim() && <CopyRow label="NIP" value={order.nip.trim()} copyValue={order.nip.replace(/\D/g, '')} />}
+        {vat && order.nip.trim() && (
+          <div className="group-pad">
+            <NipLookup nip={order.nip} label="Sprawdź NIP w białej liście" />
+          </div>
+        )}
         {!paragon && <CopyRow label="Adres" value={address || '—'} />}
         {paragon && receiptBySms(order) ? (
           <CopyRow label="Paragon SMS-em na telefon" value={order.phones[0]?.number ?? '—'} copyValue={(order.phones[0]?.number ?? '').replace(/\s/g, '')} />

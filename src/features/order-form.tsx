@@ -1,3 +1,4 @@
+import { NipLookup } from './nip-lookup';
 import { orderCode, visitCode } from '../data/codes';
 import { isSyncConfigured } from '../data/sync/config';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -1187,6 +1188,8 @@ function Steps(props: { state: FormState; set: (patch: Partial<FormState>) => vo
                   <Field label="NIP" error={errors.nip} action={<PasteButton onPaste={(t) => set({ nip: t.replace(/[^\d]/g, '') })} />}>
                     <input inputMode="numeric" name="ddd-nip" value={s.nip} onChange={(e) => set({ nip: e.target.value })} autoComplete="off" />
                   </Field>
+                  {/* Biała lista VAT: nazwa i adres firmy po NIP. */}
+                  <NipLookup nip={s.nip} onFill={(c) => set({ invoiceName: c.name, invoiceAddress: c.address })} />
                 </>
               ) : s.invoice === 'paragon' && !s.protocol ? null : (
                 <Field label={s.invoice === 'imienna' ? 'Imię i nazwisko' : 'Imię i nazwisko (opcjonalnie)'} error={errors.clientName} action={<PasteButton onPaste={(t) => set({ clientName: t })} />}>
