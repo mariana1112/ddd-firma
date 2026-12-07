@@ -236,6 +236,8 @@ export interface Order extends BaseRecord {
    * imienną do paragonu. Tylko przy invoice „imienna”.
    */
   invoiceVat?: boolean;
+  /** Paragon: e-mailem (domyślnie) albo SMS-em na telefon klienta. */
+  receiptBy?: 'email' | 'sms';
   clientName: string;
   email: string;
   nip: string;

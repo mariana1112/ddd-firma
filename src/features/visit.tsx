@@ -195,11 +195,28 @@ function InvoiceData({ order, alert, onSave }: { order: Order; alert: boolean; o
   if (order.invoice === 'brak') return null;
   const missing = invoiceMissing(order);
   const flag = (f: InvoiceField) => alert && missing.includes(f);
-  // Paragon idzie do klienta mailem: wystarczy e-mail.
+  // Paragon idzie do klienta e-mailem albo SMS-em na telefon klienta.
   if (order.invoice === 'paragon') {
+    const sms = order.receiptBy === 'sms';
     return (
       <div className="invoice-data">
-        <OrderField label="E-mail (paragon idzie mailem)" value={order.email} inputMode="email" missing={flag('email')} onSave={(email) => onSave({ email })} />
+        <div className="choice">
+          {(
+            [
+              ['email', 'Paragon e-mailem'],
+              ['sms', 'Paragon SMS-em'],
+            ] as Array<['email' | 'sms', string]>
+          ).map(([value, label]) => (
+            <button key={value} type="button" className={(order.receiptBy ?? 'email') === value ? 'choice-item active' : 'choice-item'} onClick={() => onSave({ receiptBy: value })}>
+              {label}
+            </button>
+          ))}
+        </div>
+        {sms ? (
+          <p className="field-hint">Paragon pójdzie SMS-em na telefon klienta{order.phones[0]?.number ? `: ${order.phones[0].number}` : ''}.</p>
+        ) : (
+          <OrderField label="E-mail (paragon idzie mailem)" value={order.email} inputMode="email" missing={flag('email')} onSave={(email) => onSave({ email })} />
+        )}
       </div>
     );
   }

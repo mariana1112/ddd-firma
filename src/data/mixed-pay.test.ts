@@ -94,3 +94,26 @@ describe('zakończenie zabiegu: kolejny już jest', () => {
     expect(all.filter((v) => v.status !== 'odwolany').map((v) => v.seq)).toEqual([1, 2, 3]);
   });
 });
+
+describe('paragon SMS-em, protokół bez imienia, NIP zawsze poprawny', () => {
+  it('paragon SMS-em: zamiast e-maila telefon; protokół nie wymaga imienia i nazwiska', async () => {
+    const { invoiceMissing } = await import('./invoice');
+    const { documentsNote } = await import('./texts');
+    const base = { invoice: 'paragon', invoiceName: '', nip: '', clientName: '', email: '', phones: [{ number: '600700800', label: '' }] } as unknown as Order;
+    expect(invoiceMissing(base)).toEqual(['email']);
+    expect(invoiceMissing({ ...base, receiptBy: 'sms' })).toEqual([]);
+    expect(invoiceMissing({ ...base, receiptBy: 'sms', phones: [] })).toEqual(['phone']);
+    expect(invoiceMissing({ ...base, invoice: 'brak', email: '' })).toEqual([]);
+    expect(documentsNote({ invoice: 'paragon', receiptBy: 'sms', protocol: false, email: '' })).toBe('Paragon zostanie przesłany SMS-em na Twój numer telefonu.');
+    expect(documentsNote({ invoice: 'paragon', receiptBy: 'sms', protocol: true, email: 'a@b.pl' })).toBe(
+      'Paragon zostanie przesłany SMS-em na Twój numer telefonu. Protokół z zabiegu zostanie przesłany przez nasze biuro na adres e-mail: a@b.pl.',
+    );
+  });
+
+  it('faktura VAT bez NIP albo z błędnym NIP: zlecenia nie da się zapisać', async () => {
+    await expect(createOrder(draft({ invoice: 'vat', nip: '' }), { start: '2026-12-03T10:00', durationMin: 60 }, null)).rejects.toThrow('wymaga NIP');
+    await expect(createOrder(draft({ invoice: 'vat', nip: '1234567890' }), { start: '2026-12-03T10:00', durationMin: 60 }, null)).rejects.toThrow('niepoprawny');
+    const ok = await createOrder(draft({ invoice: 'vat', nip: '5260250274', email: 'a@b.pl' }), { start: '2026-12-03T10:00', durationMin: 60 }, null);
+    expect(ok.order.nip).toBe('5260250274');
+  });
+});

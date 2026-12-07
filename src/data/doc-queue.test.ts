@@ -11,7 +11,7 @@ import { serviceName } from './texts';
 const draft = (patch: Partial<OrderDraft> = {}): OrderDraft => ({
   building: 'dom', street: 'Polna', houseNo: '1', flatNo: '', floor: '', staircase: '', postalCode: '80-001', city: 'Gdańsk', access: '',
   pest: 'karaluchy', pestOther: '', description: '', areaM2: null, priceMin: 30000, priceMax: 35000, invoice: 'vat', clientName: 'Jan Kowalski',
-  email: 'jan@example.com', nip: '5841234567', invoiceAddress: '', phones: [{ number: '600700800', label: '' }], pink: false, pinkNote: '',
+  email: 'jan@example.com', nip: '5260250274', invoiceAddress: '', phones: [{ number: '600700800', label: '' }], pink: false, pinkNote: '',
   ...patch,
 });
 

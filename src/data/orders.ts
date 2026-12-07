@@ -1,3 +1,4 @@
+import { isValidNip } from '../lib/validators';
 // Zlecenia i zabiegi Pogromców Insektów. Operacje wielotabelowe działają w transakcjach.
 import { orderMethods, methodNames } from './methods';
 import { startToSave, dayInWarsaw } from './texts';
@@ -84,11 +85,22 @@ function termsPatch(terms: VisitTerms | undefined): Partial<Visit> {
  * Zakłada zlecenie z pierwszym zabiegiem. Drugi zabieg powstaje od razu, gdy termin został umówiony
  * przy przyjęciu zlecenia. Gdy umawia go technik, powstanie przy zakończeniu pierwszego.
  */
+/**
+ * Zlecenie z fakturą VAT nigdy bez poprawnego NIP: zapis (nowe, edycja, powielenie) się nie uda. Komunikat dla
+ * użytkownika, bo dane bez NIP blokują księgową.
+ */
+export function assertNip(order: Pick<Order, 'invoice' | 'nip'>): void {
+  if (order.invoice !== 'vat') return;
+  if (!order.nip.trim()) throw new DomainError('Faktura VAT wymaga NIP. Wpisz NIP klienta.');
+  if (!isValidNip(order.nip)) throw new DomainError('NIP jest niepoprawny. Sprawdź go z klientem.');
+}
+
 export async function createOrder(
   draft: OrderDraft,
   first: PlannedVisit,
   second: PlannedVisit | null,
 ): Promise<{ order: Order; visits: Visit[]; offlineNumber: boolean }> {
+  assertNip(draft);
   const profile = await getProfile();
   const technician = { id: profile.userId, name: profile.name };
   const { prefix } = await getRegion();
@@ -610,6 +622,7 @@ export async function addPastVisit(input: PastVisitInput): Promise<{ order: Orde
 export async function duplicateOrder(orderId: string, input: { start: string; durationMin: number; flatNo: string }): Promise<Order> {
   const src = await orders.get(orderId);
   if (!src || src.deletedAt) throw new DomainError('Nie ma takiego zlecenia.');
+  assertNip(src);
   const first = (await orderVisits(orderId)).find((v) => v.status !== 'odwolany');
   const draft: OrderDraft = {
     building: src.building,

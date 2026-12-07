@@ -8,7 +8,7 @@ import { newPlacesSession, pickAddress, placesKey, suggestAddresses, type Addres
 import { NextDates } from './next-dates';
 import { WeekPeek } from './week-preview';
 import { dayOff, eventBusy, listEvents } from '../data/events';
-import { createOrder, orderVisits, type OrderDraft } from '../data/orders';
+import { assertNip, createOrder, orderVisits, type OrderDraft } from '../data/orders';
 import { orders, visits } from '../data/repo';
 import { getAppSettings, getCompany, getProfile, getVehicle } from '../data/settings';
 import { BUILDINGS, INVOICES, PESTS, invoiceLabel, orderAddress, priceRange, PINK_PLACEHOLDER } from '../data/texts';
@@ -55,6 +55,8 @@ interface FormState {
   invoice: InvoiceType;
   /** Faktura imienna z VAT 23% (paragon + faktura imienna). */
   invoiceVat: boolean;
+  /** Paragon e-mailem albo SMS-em na telefon. */
+  receiptBy: 'email' | 'sms';
   clientName: string;
   email: string;
   nip: string;
@@ -105,6 +107,7 @@ const EMPTY: FormState = {
   priceMax: '',
   invoice: 'brak',
   invoiceVat: false,
+  receiptBy: 'email',
   clientName: '',
   email: '',
   nip: '',
@@ -179,6 +182,7 @@ function fromOrder(order: Order): FormState {
     priceMax: order.priceMax != null ? moneyToInput(order.priceMax) : '',
     invoice: order.invoice,
     invoiceVat: order.invoice === 'imienna' && Boolean(order.invoiceVat),
+    receiptBy: order.receiptBy ?? 'email',
     clientName: order.clientName,
     email: order.email,
     nip: order.nip,
@@ -219,6 +223,7 @@ function toDraft(s: FormState): OrderDraft {
     priceMax: s.priceMax.trim() ? parseMoney(s.priceMax) : null,
     invoice: s.invoice,
     invoiceVat: s.invoice === 'imienna' && s.invoiceVat,
+    receiptBy: s.invoice === 'paragon' ? s.receiptBy : 'email',
     clientName: s.clientName.trim(),
     email: s.email.trim(),
     // NIP i nazwa firmy tylko przy fakturze VAT; imienna ma imię i nazwisko klienta.
@@ -309,10 +314,11 @@ function validate(step: StepId, s: FormState): Errors {
     if (second) e.phone2 = second;
   }
   if (step === 'cena' && needsDocuments(s)) {
-    // E-mail oraz imię i nazwisko (albo firma) są wymagane tylko przy fakturze albo protokole.
+    // E-mail wymagany przy fakturze, paragonie na e-mail i protokole; paragon SMS-em idzie na telefon klienta.
+    // Imię i nazwisko: tylko przy fakturze imiennej (protokół może być bez).
+    const smsOnly = s.invoice === 'paragon' && s.receiptBy === 'sms' && !s.protocol;
     if (s.email.trim() && !/^\S+@\S+\.\S+$/.test(s.email.trim())) e.email = 'Adres e-mail jest niepoprawny';
-    else if (!s.email.trim()) e.email = s.invoice === 'paragon' ? 'Paragon idzie na e-mail: podaj e-mail' : s.invoice !== 'brak' ? 'Do faktury potrzebny jest e-mail' : 'Do protokołu potrzebny jest e-mail';
-    if ((s.invoice === 'brak' || s.invoice === 'paragon') && s.protocol && !s.clientName.trim()) e.clientName = 'Do protokołu podaj imię i nazwisko';
+    else if (!s.email.trim() && !smsOnly) e.email = s.invoice === 'paragon' && s.receiptBy !== 'sms' ? 'Paragon idzie na e-mail: podaj e-mail' : s.invoice !== 'brak' && s.invoice !== 'paragon' ? 'Do faktury potrzebny jest e-mail' : 'Do protokołu potrzebny jest e-mail';
     if (s.invoice === 'vat') {
       if (!s.nip.trim()) e.nip = 'Podaj NIP';
       else if (!isValidNip(s.nip)) e.nip = 'NIP jest niepoprawny';
@@ -1165,8 +1171,8 @@ function Steps(props: { state: FormState; set: (patch: Partial<FormState>) => vo
               <span className="docs-box-title">
                 {s.invoice === 'paragon'
                   ? s.protocol
-                    ? 'Paragon na e-mail i dane do protokołu'
-                    : 'Paragon na e-mail'
+                    ? 'Paragon i dane do protokołu'
+                    : 'Paragon'
                   : s.invoice !== 'brak'
                     ? s.protocol
                       ? 'Dane do faktury i protokołu'
@@ -1183,13 +1189,27 @@ function Steps(props: { state: FormState; set: (patch: Partial<FormState>) => vo
                   </Field>
                 </>
               ) : s.invoice === 'paragon' && !s.protocol ? null : (
-                <Field label="Imię i nazwisko" error={errors.clientName} action={<PasteButton onPaste={(t) => set({ clientName: t })} />}>
+                <Field label={s.invoice === 'imienna' ? 'Imię i nazwisko' : 'Imię i nazwisko (opcjonalnie)'} error={errors.clientName} action={<PasteButton onPaste={(t) => set({ clientName: t })} />}>
                   <input value={s.clientName} name="ddd-klient" onChange={(e) => set({ clientName: e.target.value })} autoComplete="off" />
                 </Field>
               )}
-              <Field label="E-mail" error={errors.email} action={<PasteButton onPaste={(t) => set({ email: t })} />}>
-                <input type="text" inputMode="email" name="ddd-email" autoCapitalize="none" value={s.email} onChange={(e) => set({ email: e.target.value })} autoComplete="off" />
-              </Field>
+              {s.invoice === 'paragon' && (
+                <Choice
+                  label="Paragon wysyłamy"
+                  value={s.receiptBy}
+                  options={[
+                    ['email', 'E-mailem'],
+                    ['sms', 'SMS-em na telefon'],
+                  ]}
+                  onChange={(receiptBy) => set({ receiptBy })}
+                />
+              )}
+              {!(s.invoice === 'paragon' && s.receiptBy === 'sms' && !s.protocol) && (
+                <Field label="E-mail" error={errors.email} action={<PasteButton onPaste={(t) => set({ email: t })} />}>
+                  <input type="text" inputMode="email" name="ddd-email" autoCapitalize="none" value={s.email} onChange={(e) => set({ email: e.target.value })} autoComplete="off" />
+                </Field>
+              )}
+              {s.invoice === 'paragon' && s.receiptBy === 'sms' && <p className="field-hint">Paragon pójdzie SMS-em na telefon klienta podany w kroku „Telefon”.</p>}
               {(s.invoice === 'vat' || s.invoice === 'imienna') && (
                 <Field label="Adres do faktury" hint="Puste: adres zlecenia." action={<PasteButton onPaste={(t) => set({ invoiceAddress: t })} />}>
                   <input value={s.invoiceAddress} name="ddd-adres-faktury" onChange={(e) => set({ invoiceAddress: e.target.value })} autoComplete="off" />
@@ -1217,7 +1237,7 @@ function Steps(props: { state: FormState; set: (patch: Partial<FormState>) => vo
           <Info label="Co pryskamy">{scopeText(formTerms(s).scope)}</Info>
           {price && <Info label="Widełki">{price.gross ? `${price.net}\n${price.gross}` : price.net}</Info>}
           <Info label="Dokument">{invoiceLabel(draft)}</Info>
-          {draft.invoice === 'paragon' && <Info label="Paragon na e-mail">{draft.email}</Info>}
+          {draft.invoice === 'paragon' && (draft.receiptBy === 'sms' ? <Info label="Paragon">SMS-em na telefon klienta</Info> : <Info label="Paragon na e-mail">{draft.email}</Info>)}
           {draft.invoice === 'vat' && <Info label="Do faktury">{[(draft.invoiceName ?? '').trim(), `NIP ${draft.nip}`, draft.email.trim()].filter(Boolean).join('\n')}</Info>}
           <Info label="Protokół">{s.protocol ? 'Tak' : 'Nie'}</Info>
           <Info label="Klient">{[draft.clientName.trim(), ...draft.phones.map((p) => (p.label ? `${p.number} (${p.label})` : p.number))].filter(Boolean).join('\n')}</Info>
@@ -1579,6 +1599,8 @@ export function OrderEditPage() {
       const v = loaded.visit;
       // Cena zabiegu II, III…: zostaje przy zabiegu, widełki zlecenia bez zmian.
       const orderPatch = v && v.seq > 1 ? { ...draft, priceMin: before.priceMin, priceMax: before.priceMax } : draft;
+      // Faktura VAT nigdy bez poprawnego NIP.
+      assertNip(orderPatch);
       await orders.update(id, newNumber !== before.number ? { ...orderPatch, number: newNumber } : orderPatch);
       if (v && visitEdit) {
         const start = visitEdit.date ? `${visitEdit.date}T${visitEdit.time}` : null;

@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { orderCode, roman, visitLabel } from '../data/codes';
 import { accountingDocs, docsIssued, docsToIssue, protocolVisits, setInvoiceIssued, setProtocolDone, waitingDays, type AccountingDoc, type DocKind } from '../data/doc-queue';
-import { documentWord, receiptAndInvoice, withVat } from '../data/invoice';
+import { documentWord, receiptAndInvoice, receiptBySms, withVat } from '../data/invoice';
 import { orderMatches } from '../data/order-search';
 import { formatPln } from '../data/reports';
 import { orders, visits } from '../data/repo';
@@ -197,7 +197,7 @@ export function InvoiceDocPage() {
           <span>Faktura VAT bez NIP. Zapytaj technika albo uzupełnij NIP w zleceniu.</span>
         </div>
       )}
-      {paragon && !order.email.trim() && (
+      {paragon && !receiptBySms(order) && !order.email.trim() && (
         <div className="notice notice-warn">
           <Icon name="alert" />
           <span>Brak e-maila do paragonu. Zapytaj technika.</span>
@@ -238,7 +238,11 @@ export function InvoiceDocPage() {
         {!paragon && <CopyRow label={vat ? 'Nabywca (firma)' : 'Nabywca'} value={holder || '—'} />}
         {vat && order.nip.trim() && <CopyRow label="NIP" value={order.nip.trim()} copyValue={order.nip.replace(/\D/g, '')} />}
         {!paragon && <CopyRow label="Adres" value={address || '—'} />}
-        {order.email.trim() && <CopyRow label="E-mail" value={order.email.trim()} />}
+        {paragon && receiptBySms(order) ? (
+          <CopyRow label="Paragon SMS-em na telefon" value={order.phones[0]?.number ?? '—'} copyValue={(order.phones[0]?.number ?? '').replace(/\s/g, '')} />
+        ) : (
+          order.email.trim() && <CopyRow label="E-mail" value={order.email.trim()} />
+        )}
         <CopyRow label="Usługa" value={serviceName(order, visit, code).replace(/^\p{L}/u, (c) => c.toUpperCase())} />
         {visit.doneOn && <CopyRow label="Data wykonania" value={formatDate(visit.doneOn)} />}
         {gross23 ? (

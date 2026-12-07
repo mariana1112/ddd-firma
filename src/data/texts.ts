@@ -7,7 +7,7 @@ import { complaintText, orderCode, roman, visitCode, visitLabel } from './codes'
 import { normalizeInterview } from './interview';
 import type { AppSettings } from './settings';
 import type { BuildingType, InvoiceType, Order, PayMethod, PestCategory, Visit } from './types';
-import { receiptAndInvoice, withVat } from './invoice';
+import { receiptAndInvoice, receiptBySms, withVat } from './invoice';
 import { payPart } from './pay';
 
 export const BUILDINGS: Record<BuildingType, string> = {
@@ -223,17 +223,20 @@ export function workLines(visit: Pick<Visit, 'treatments' | 'places' | 'scope'>)
  * Dokumenty dla klienta w SMS-ie z zaleceniami: „Faktura i protokół z zabiegu zostaną przesłane przez nasze biuro
  * na adres e-mail: …”. Pusto, gdy klient nie chce żadnego dokumentu.
  */
-export function documentsNote(order: Pick<Order, 'invoice' | 'protocol' | 'email'> & { invoiceVat?: boolean }): string {
+export function documentsNote(order: Pick<Order, 'invoice' | 'protocol' | 'email'> & { invoiceVat?: boolean; receiptBy?: 'email' | 'sms' }): string {
+  // Paragon SMS-em: osobne zdanie, reszta dokumentów e-mailem.
+  const sms = receiptBySms(order) ? 'Paragon zostanie przesłany SMS-em na Twój numer telefonu.' : '';
   const docs = [
-    order.invoice === 'paragon' ? 'paragon' : receiptAndInvoice(order) ? 'paragon' : '',
+    (order.invoice === 'paragon' && !sms) || receiptAndInvoice(order) ? 'paragon' : '',
     order.invoice === 'vat' || order.invoice === 'imienna' ? 'faktura' : '',
     order.protocol ? 'protokół z zabiegu' : '',
   ].filter(Boolean);
-  if (docs.length === 0) return '';
+  if (docs.length === 0) return sms;
   const what = docs.length > 2 ? `${docs.slice(0, -1).join(', ')} i ${docs.at(-1)}` : docs.join(' i ');
   const verb = docs.length > 1 ? 'zostaną przesłane' : docs[0] === 'faktura' ? 'zostanie przesłana' : 'zostanie przesłany';
   const email = order.email.trim();
-  return `${what.charAt(0).toUpperCase()}${what.slice(1)} ${verb} przez nasze biuro${email ? ` na adres e-mail: ${email}` : ' mailem'}.`;
+  const mail = `${what.charAt(0).toUpperCase()}${what.slice(1)} ${verb} przez nasze biuro${email ? ` na adres e-mail: ${email}` : ' mailem'}.`;
+  return sms ? `${sms} ${mail}` : mail;
 }
 
 /**
@@ -260,7 +263,7 @@ export function finishSms(
   next: Visit | null,
   settings: AppSettings,
   technician = '',
-  extra?: { order: Pick<Order, 'invoice' | 'invoiceVat' | 'protocol' | 'email' | 'number' | 'prefix' | 'street' | 'houseNo' | 'flatNo' | 'building' | 'city'>; company: { name: string; bankAccount: string } },
+  extra?: { order: Pick<Order, 'invoice' | 'invoiceVat' | 'receiptBy' | 'protocol' | 'email' | 'number' | 'prefix' | 'street' | 'houseNo' | 'flatNo' | 'building' | 'city'>; company: { name: string; bankAccount: string } },
 ): string {
   const bullet = (text: string) => ` * ${text}`;
   const lines = [settings.summaryIntro, ''];
@@ -309,7 +312,7 @@ export function interviewLines(raw: Visit['interview']): string[] {
  */
 export function descriptionCopy(
   visit: Pick<Visit, 'amount' | 'payMethod' | 'interview'> & Partial<Pick<Visit, 'complaintOf' | 'complaintKind' | 'complaintNote' | 'blikPart'>>,
-  order?: Pick<Order, 'invoice' | 'invoiceVat' | 'invoiceName' | 'nip' | 'invoiceAddress' | 'clientName' | 'email' | 'protocol' | 'street' | 'houseNo' | 'flatNo' | 'building' | 'city' | 'postalCode'>,
+  order?: Pick<Order, 'invoice' | 'invoiceVat' | 'receiptBy' | 'phones' | 'invoiceName' | 'nip' | 'invoiceAddress' | 'clientName' | 'email' | 'protocol' | 'street' | 'houseNo' | 'flatNo' | 'building' | 'city' | 'postalCode'>,
 ): string {
   const i = normalizeInterview(visit.interview);
   const pay = visit.amount
@@ -326,7 +329,7 @@ export function descriptionCopy(
   const join = (parts: Array<string | false | undefined>) => parts.filter(Boolean).join(', ');
   if (order.invoice === 'vat') lines.push(`Faktura VAT: ${join([(order.invoiceName ?? '').trim(), order.nip.trim() && `NIP ${order.nip.trim()}`, address, email])}`);
   if (order.invoice === 'imienna') lines.push(`${receiptAndInvoice(order) ? 'Faktura imienna z VAT 23% + paragon' : 'Faktura imienna'}: ${join([order.clientName.trim(), address, email])}`);
-  if (order.invoice === 'paragon') lines.push(`Paragon na e-mail: ${email || '—'}`);
+  if (order.invoice === 'paragon') lines.push(receiptBySms(order) ? `Paragon SMS-em na telefon: ${order.phones?.[0]?.number ?? '—'}` : `Paragon na e-mail: ${email || '—'}`);
   if (order.protocol) lines.push(`Protokół: ${join([order.clientName.trim(), email]) || 'tak'}`);
   return lines.join('\n');
 }
@@ -347,8 +350,8 @@ export function invoiceCopy(order: Order, visit: Visit, vatRate: number, code: s
   // Paragon: bez nabywcy i adresu, wystarczy e-mail, na który idzie.
   if (order.invoice === 'paragon') {
     return [
-      'Paragon (na e-mail)',
-      `E-mail: ${order.email.trim() || '—'}`,
+      receiptBySms(order) ? 'Paragon (SMS na telefon)' : 'Paragon (na e-mail)',
+      receiptBySms(order) ? `Telefon: ${order.phones[0]?.number ?? '—'}` : `E-mail: ${order.email.trim() || '—'}`,
       `Usługa: ${serviceName(order, visit, code)}`,
       visit.doneOn && `Data wykonania: ${visit.doneOn.split('-').reverse().join('.')}`,
       `Kwota: ${zl(gross)} zł`,
@@ -401,7 +404,8 @@ export function centralExport(order: Order, visit: Visit, all: Visit[]): string 
   lines.push(`Płatność: ${pay}, ${invoiceLabel(order).replace(/^\S/, (c) => c.toLowerCase())}${order.invoice === 'vat' && order.nip ? ` (NIP ${order.nip})` : ''}`);
   // Dane do faktury, gdy klient jej chce: nazwa albo imię i nazwisko, NIP, adres i e-mail. Paragon: sam e-mail.
   if (order.invoice === 'paragon') {
-    if (order.email.trim()) lines.push(`Paragon na e-mail: ${order.email.trim()}`);
+    if (receiptBySms(order)) lines.push(`Paragon SMS-em na telefon: ${order.phones[0]?.number ?? '—'}`);
+    else if (order.email.trim()) lines.push(`Paragon na e-mail: ${order.email.trim()}`);
   } else if (order.invoice !== 'brak') {
     const invoice = [order.invoiceName, order.invoice === 'vat' && order.nip && `NIP ${order.nip}`, order.invoiceAddress, order.email].filter(Boolean).join(', ');
     if (invoice) lines.push(`Dane do faktury: ${invoice}`);

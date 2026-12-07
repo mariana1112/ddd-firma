@@ -409,7 +409,7 @@ describe('raporty', () => {
 
   it('dzień bez bliku i z fakturą VAT: „Brak” i kwota brutto', async () => {
     await paid('2026-10-12', '09:00', 'gotowka', 40000, { street: 'Morska', houseNo: '176', postalCode: '81-222', city: 'Gdynia' });
-    await paid('2026-10-12', '12:00', 'przelew', 55350, { street: 'Morenowe Wzgórze', houseNo: '18', postalCode: '80-283', city: 'Gdańsk', invoice: 'vat' });
+    await paid('2026-10-12', '12:00', 'przelew', 55350, { street: 'Morenowe Wzgórze', houseNo: '18', postalCode: '80-283', city: 'Gdańsk', invoice: 'vat', nip: '5260250274' });
     const lines = reportText(buildReport(periodOf('dzien', '2026-10-12'), await all()), names).split('\n');
     expect(lines.slice(0, 4)).toEqual(['Obrót dnia 12.10.26r. - 953,5 zł', 'Gotówka - 400 zł', 'Blik - 0 zł', 'Przelew - 553,5 zł']);
     expect(lines[lines.indexOf('Dane szczegółowe blik 0 zł w tym:') + 1]).toBe('Brak');
