@@ -37,6 +37,16 @@ export function parseWhiteList(json: unknown): NipCompany | null {
   return { name: subject.name.trim(), address: prettyAddress(address), statusVat, active: statusVat === 'Czynny' };
 }
 
+/**
+ * Wyszukiwarka firm na biznes.gov.pl (CEIDG i KRS) z wpisanym NIP-em: pełna nazwa firmy także przy jednoosobowej
+ * działalności, której biała lista nie podaje. Bez NIP-u: pusta wyszukiwarka.
+ */
+export function ceidgSearchUrl(nip: string): string {
+  const digits = nip.replace(/\D/g, '');
+  const base = 'https://www.biznes.gov.pl/pl/wyszukiwarka-firm/';
+  return digits ? `${base}?nip=${digits}&searchType=advanced` : base;
+}
+
 export class NipLookupError extends Error {}
 
 /** Szuka firmy po NIP (dzisiejszy stan wykazu). Null: nie ma w wykazie. Błąd: zły NIP, brak internetu, limit. */

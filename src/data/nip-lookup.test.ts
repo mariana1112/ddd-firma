@@ -25,3 +25,11 @@ describe('wyszukiwarka firmy po NIP (biała lista VAT)', () => {
     await expect(lookupNip('5260250274', reply(429, { message: 'limit' }))).rejects.toThrow('limit');
   });
 });
+
+describe('przejście do wyszukiwarki firm (CEIDG)', () => {
+  it('z NIP-em w adresie albo pusta wyszukiwarka', async () => {
+    const { ceidgSearchUrl } = await import('./nip-lookup');
+    expect(ceidgSearchUrl('526-025-02-74')).toBe('https://www.biznes.gov.pl/pl/wyszukiwarka-firm/?nip=5260250274&searchType=advanced');
+    expect(ceidgSearchUrl('')).toBe('https://www.biznes.gov.pl/pl/wyszukiwarka-firm/');
+  });
+});

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { lookupNip, NipLookupError, type NipCompany } from '../data/nip-lookup';
+import { ceidgSearchUrl, lookupNip, NipLookupError, type NipCompany } from '../data/nip-lookup';
 import { isValidNip } from '../lib/validators';
 import { Icon } from '../ui/icons';
 
@@ -9,6 +9,8 @@ import { Icon } from '../ui/icons';
  */
 export function NipLookup(props: { nip: string; onFill?: (company: NipCompany) => void; label?: string }) {
   const [busy, setBusy] = useState(false);
+  // Po przejściu do wyszukiwarki firm: krótka podpowiedź, jak wkleić dane.
+  const [opened, setOpened] = useState(false);
   const [result, setResult] = useState<{ nip: string; company: NipCompany | null } | { nip: string; error: string } | null>(null);
   const digits = props.nip.replace(/\D/g, '');
   const valid = isValidNip(digits);
@@ -29,9 +31,16 @@ export function NipLookup(props: { nip: string; onFill?: (company: NipCompany) =
 
   return (
     <div className="nip-lookup">
-      <button type="button" className="btn btn-sm" disabled={!valid || busy} onClick={() => void search()}>
-        <Icon name="search" /> {busy ? 'Szukam…' : (props.label ?? 'Szukaj firmy po NIP')}
-      </button>
+      <div className="nip-lookup-actions">
+        <button type="button" className="btn btn-sm" disabled={!valid || busy} onClick={() => void search()}>
+          <Icon name="search" /> {busy ? 'Szukam…' : (props.label ?? 'Szukaj firmy po NIP')}
+        </button>
+        {/* Zapas: wyszukiwarka firm (CEIDG i KRS) z pełną nazwą firmy, np. przy jednoosobowej działalności. */}
+        <a className="btn btn-sm" href={ceidgSearchUrl(valid ? digits : '')} target="_blank" rel="noopener noreferrer" onClick={() => setOpened(true)}>
+          <Icon name="share" /> CEIDG
+        </a>
+      </div>
+      {opened && <span className="field-hint">Skopiuj pełną nazwę i adres z wyszukiwarki firm, wróć i użyj „Wklej” przy polach.</span>}
       {!valid && digits.length > 0 && <span className="field-hint">Wpisz poprawny NIP, żeby wyszukać firmę.</span>}
       {shown && 'error' in shown && <p className="field-message">{shown.error}</p>}
       {shown && 'company' in shown && !shown.company && (

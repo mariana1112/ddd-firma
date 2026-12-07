@@ -5081,3 +5081,10 @@ dialog.pdf-preview::backdrop {
   display: block;
   font-size: 0.85rem;
 }
+
+/* Wyszukiwarka po NIP i przejście do CEIDG w jednym rzędzie */
+.nip-lookup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
