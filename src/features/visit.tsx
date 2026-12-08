@@ -17,6 +17,7 @@ import { restoreRecord } from '../data/domain';
 import { formatAccount } from '../data/card';
 import { formatPln } from '../data/reports';
 import { splitValid } from '../data/pay';
+import { MAX_VISIT_AMOUNT, PayFields, type PayValue } from './pay-fields';
 import { VAT_RATE } from '../data/settings';
 import type { CompanySettings } from '../data/types';
 import { CopyRow } from './card';
@@ -294,50 +295,6 @@ function DescriptionForm({ order, visit, onDone }: { order: Order; visit: Visit;
 /** „gotówka”, „BLIK”, „przelew” w zdaniu. */
 const payWord = (m: PayMethod) => (m === 'blik' ? 'BLIK' : m === 'gotowka_blik' ? 'gotówka + BLIK' : PAY_NAMES[m].toLowerCase());
 
-/** Formy płatności do wyboru; „Gotówka + BLIK”: część gotówką, część BLIK-iem. */
-const PAY_CHOICES: PayMethod[] = ['gotowka', 'blik', 'przelew', 'gotowka_blik'];
-
-/**
- * „Gotówka + BLIK”: ile klient zapłacił BLIK-iem; reszta kwoty to gotówka (pokazana pod polem). Zapis po chwili bez
- * pisania i po wyjściu z pola (delay 0: od razu, np. w arkuszu z przyciskiem „Zapisz”).
- */
-function BlikSplit(props: { total: number | null; value: number | null; missing?: boolean; delay?: number; onSave: (value: number | null) => void }) {
-  const [text, setText] = useState(props.value ? moneyToInput(props.value).replace(/,00$/, '') : '');
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const value = text.trim() ? parseMoney(text) : null;
-  const tooBig = value !== null && props.total !== null && value >= props.total;
-  const bad = text.trim() !== '' && (value === null || value <= 0 || tooBig);
-  const cash = props.total && value && !bad ? props.total - value : null;
-  const commit = (raw: string) => {
-    clearTimeout(timer.current);
-    const v = raw.trim() ? parseMoney(raw) : null;
-    if (raw.trim() && v === null) return;
-    if (v !== props.value) props.onSave(v);
-  };
-  return (
-    <Field
-      label="Z tego BLIK (zł)"
-      error={bad ? (tooBig ? 'BLIK musi być mniejszy niż cała kwota' : 'Podaj kwotę BLIK, np. 50') : props.missing && !text.trim() ? 'Wpisz, ile klient zapłacił BLIK-iem' : undefined}
-      hint={cash !== null ? `Gotówką: ${formatPln(cash)}` : 'Reszta kwoty to gotówka.'}
-    >
-      <input
-        inputMode="decimal"
-        autoComplete="off"
-        value={text}
-        placeholder="Np. 50"
-        onChange={(e) => {
-          setText(e.target.value);
-          const raw = e.target.value;
-          clearTimeout(timer.current);
-          if ((props.delay ?? 500) === 0) commit(raw);
-          else timer.current = setTimeout(() => commit(raw), props.delay ?? 500);
-        }}
-        onBlur={() => commit(text)}
-      />
-    </Field>
-  );
-}
-
 function PayCard({ visit, order, onOpen }: { visit: Visit; order: Order; onOpen: () => void }) {
   // Zabieg gratis (reklamacja): klient nie płaci, karta otwiera tylko dokumenty.
   const free = visit.complaintKind === 'gratis';
@@ -379,18 +336,19 @@ function PaySheet(props: {
 }) {
   const { visit, order, company } = props;
   const { run, toast } = useFeedback();
-  // Klient płaci brutto: przy fakturze VAT (i imiennej z VAT) podpowiedzi to ustalona cena z VAT.
+  // Klient płaci brutto: przy fakturze VAT (i imiennej z VAT) netto i brutto to dwa połączone pola.
   const vat = withVat(order);
   const options = agreedAmounts(visit, order);
-  const toText = (grosze: number) => moneyToInput(grosze).replace(/,00$/, '');
+  const agreed = visitPrice(visit, order);
   // Przy widełkach od razu górna granica (najczęściej tyle klient płaci); kwotę można zmienić albo wybrać dolną.
-  const [text, setText] = useState(() => (visit.amount ? toText(visit.amount) : options.length ? toText(Math.max(...options)) : ''));
-  const [method, setMethod] = useState<PayMethod | null>(visit.payMethod);
-  const [blikPart, setBlikPart] = useState<number | null>(visit.blikPart ?? null);
+  const [pay, setPay] = useState<PayValue>(() => ({
+    payMethod: visit.payMethod,
+    amount: visit.amount ?? (options.length ? Math.max(...options) : null),
+    blikPart: visit.blikPart ?? null,
+  }));
   const [tried, setTried] = useState(false);
   const free = visit.complaintKind === 'gratis';
-  const value = parseMoney(text);
-  const amountError = text.trim() && (value === null || value > MAX_VISIT_AMOUNT) ? 'Podaj kwotę, np. 350' : tried && !value ? 'Wpisz kwotę' : undefined;
+  const method = pay.payMethod;
   const save = () =>
     run(async () => {
       // Zabieg gratis: płatności nie ma, zapisujemy tylko dokumenty (zapisują się od razu przy wyborze).
@@ -401,9 +359,10 @@ function PaySheet(props: {
         return;
       }
       setTried(true);
+      const value = pay.amount;
       if (!method || !value || value > MAX_VISIT_AMOUNT) return;
-      if (!splitValid({ payMethod: method, amount: value, blikPart })) return;
-      await visits.update(visit.id, { payMethod: method, amount: value, blikPart: method === 'gotowka_blik' ? blikPart : null });
+      if (!splitValid({ payMethod: method, amount: value, blikPart: pay.blikPart })) return;
+      await visits.update(visit.id, { payMethod: method, amount: value, blikPart: method === 'gotowka_blik' ? pay.blikPart : null });
       toast(`Płatność zapisana: ${formatPln(value)}, ${payWord(method)}`);
       props.onClose();
       props.onSaved?.();
@@ -418,38 +377,7 @@ function PaySheet(props: {
           </span>
         </p>
       )}
-      {!free && (
-      <>
-      <Field label={vat ? 'Kwota (zł brutto, z VAT)' : 'Kwota (zł)'} error={amountError}>
-        <input className="pay-amount" inputMode="decimal" autoComplete="off" value={text} placeholder="0" onChange={(e) => setText(e.target.value)} />
-      </Field>
-      {options.length > 1 && (
-        <div className="chips" role="group" aria-label="Ustalona cena">
-          {options.map((o) => (
-            <button key={o} type="button" className={value === o ? 'chip active' : 'chip'} onClick={() => setText(toText(o))}>
-              {formatPln(o)}
-            </button>
-          ))}
-        </div>
-      )}
-      <span className="field-label">Forma płatności</span>
-      <div className="pay-choice">
-        {PAY_CHOICES.map((m) => (
-          <button
-            key={m}
-            type="button"
-            className={`pay-option pay-opt-${m}${method === m ? ' active' : ''}${tried && !method ? ' missing' : ''}`}
-            aria-pressed={method === m}
-            onClick={() => setMethod(m)}
-          >
-            {PAY_NAMES[m]}
-          </button>
-        ))}
-      </div>
-      {tried && !method && <span className="field-message">Wybierz formę płatności</span>}
-      {method === 'gotowka_blik' && <BlikSplit total={value} value={blikPart} missing={tried} delay={0} onSave={setBlikPart} />}
-      </>
-      )}
+      {!free && <PayFields value={pay} vat={vat} agreed={[agreed.priceMin ?? 0, agreed.priceMax ?? 0]} alert={tried} onChange={setPay} />}
       {method === 'przelew' && company.bankAccount.trim() && (
         <div className="pay-details">
           <CopyRow label="Numer konta do przelewu" value={formatAccount(company.bankAccount)} copyValue={company.bankAccount.replace(/\s/g, '')} />
@@ -1289,7 +1217,6 @@ export function VisitPage() {
   const phone = order.phones[0];
   // Cena i zakres tego zabiegu; zabiegi sprzed tej opcji mają widełki zlecenia i całe mieszkanie.
   const terms: VisitTerms = { scope: visit.scope ?? { kind: 'calosc', note: '' }, ...visitPrice(visit, order) };
-  const price = priceRange({ ...terms, invoice: order.invoice, invoiceVat: order.invoiceVat }, settings.vatRate);
   const save = (patch: Partial<Visit>) => run(() => visits.update(visit.id, patch));
   // Świeży odczyt z bazy: dwa pola zapisane tuż po sobie nie mogą nadpisać się nawzajem.
   // Zapisy wywiadu idą po kolei: tekst zapisany przy wyjściu z pola i dotknięte zaraz potem Tak/Nie
@@ -2059,19 +1986,7 @@ export function VisitPage() {
                   <Icon name="alert" size={16} /> {!visit.payMethod ? 'Wybierz formę płatności' : 'Wpisz kwotę pobraną od klienta'}
                 </p>
               )}
-              <div className="pay-choice">
-                {PAY_CHOICES.map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    className={`pay-option pay-opt-${m}${visit.payMethod === m ? ' active' : ''}${payAlert && !visit.payMethod ? ' missing' : ''}`}
-                    aria-pressed={visit.payMethod === m}
-                    onClick={() => save({ payMethod: visit.payMethod === m ? null : m, ...(m === 'gotowka_blik' ? {} : { blikPart: null }) })}
-                  >
-                    {PAY_NAMES[m]}
-                  </button>
-                ))}
-              </div>
+              <SavedPayFields visit={visit} vat={withVat(order)} agreed={[visitPrice(visit, order).priceMin ?? 0, visitPrice(visit, order).priceMax ?? 0]} alert={payAlert} onSave={(pay) => save(pay)} />
               {visit.payMethod === 'przelew' && company.bankAccount.trim() && (
                 <div className="pay-details">
                   <CopyRow label="Numer konta do przelewu" value={formatAccount(company.bankAccount)} copyValue={company.bankAccount.replace(/\s/g, '')} />
@@ -2081,10 +1996,6 @@ export function VisitPage() {
                 <div className="pay-details">
                   <CopyRow label="BLIK na telefon" value={company.blikPhone.trim()} copyValue={company.blikPhone.replace(/\s/g, '')} />
                 </div>
-              )}
-              <AmountField value={visit.amount} options={agreedAmounts(visit, order)} vat={withVat(order)} missing={payAlert && !visit.amount} hint={price ? (price.gross ? `Ustalona cena: ${price.net}, ${price.gross}` : `Ustalona cena: ${price.net}`) : undefined} onSave={(amount) => save({ amount })} />
-              {visit.payMethod === 'gotowka_blik' && (
-                <BlikSplit total={visit.amount} value={visit.blikPart ?? null} missing={payAlert} onSave={(blikPart) => save({ blikPart })} />
               )}
               </>
               )}
@@ -2285,62 +2196,36 @@ function EditTerms(props: { initial: VisitTerms; invoice: Order['invoice']; onSa
 }
 
 /** Najwyższa kwota jednego zabiegu (w groszach): 30 000 zł. Więcej to prawie na pewno pomyłka. */
-const MAX_VISIT_AMOUNT = 3_000_000;
-
-function AmountField(props: { value: number | null; hint?: string; missing?: boolean; onSave: (value: number | null) => void; options?: number[]; vat?: boolean }) {
-  const [text, setText] = useState(props.value !== null ? moneyToInput(props.value) : '');
+/**
+ * Płatność na ostatnim kroku zabiegu: zapis po chwili bez pisania i od razu po wyjściu z pól (żeby „Zakończ zabieg”
+ * widział kwotę), także przy zamknięciu ekranu.
+ */
+function SavedPayFields(props: { visit: Visit; vat: boolean; agreed: number[]; alert: boolean; onSave: (pay: PayValue) => void }) {
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  // Nierealna kwota (np. wklejony numer telefonu) nie zapisuje się: zepsułaby raporty firmy.
-  const tooBig = (raw: string) => (parseMoney(raw) ?? 0) > MAX_VISIT_AMOUNT;
-  const invalid = text.trim() !== '' && (parseMoney(text) === null || tooBig(text));
-  const commit = (raw: string) => {
+  const pending = useRef<PayValue | null>(null);
+  const onSave = useRef(props.onSave);
+  onSave.current = props.onSave;
+  const flush = () => {
     clearTimeout(timer.current);
-    if (raw.trim() !== '' && (parseMoney(raw) === null || tooBig(raw))) return;
-    const value = raw.trim() ? parseMoney(raw) : null;
-    if (value !== props.value) props.onSave(value);
+    if (pending.current) onSave.current(pending.current);
+    pending.current = null;
   };
+  useEffect(() => flush, []);
+  const { visit } = props;
   return (
-    <>
-      <Field
-        label="Kwota pobrana (zł)"
-        error={invalid ? (tooBig(text) ? 'Kwota wygląda na pomyłkę (np. numer telefonu). Sprawdź.' : 'Podaj kwotę, np. 350') : props.missing && !text.trim() ? 'Wpisz kwotę pobraną od klienta' : undefined}
-        hint={props.hint}
-      >
-        <input
-          inputMode="decimal"
-          autoComplete="off"
-          value={text}
-          onChange={(e) => {
-            setText(e.target.value);
-            // Zapis po chwili bez pisania, żeby „Zakończ zabieg” widział kwotę bez wychodzenia z pola.
-            const raw = e.target.value;
-            clearTimeout(timer.current);
-            timer.current = setTimeout(() => commit(raw), 500);
-          }}
-          onBlur={() => commit(text)}
-        />
-      </Field>
-      {/* Jedno stuknięcie: kwota z widełek ustalonych przy umawianiu (przy fakturze VAT z VAT-em). */}
-      {props.options && props.options.length > 0 && (
-        <div className="chips amount-chips" role="group" aria-label="Ustalona cena">
-          {props.options.map((o) => (
-            <button
-              key={o}
-              type="button"
-              className={parseMoney(text) === o ? 'chip active' : 'chip'}
-              onClick={() => {
-                const raw = moneyToInput(o);
-                setText(raw);
-                commit(raw);
-              }}
-            >
-              {formatPln(o)}
-              {props.vat ? ' brutto' : ''}
-            </button>
-          ))}
-        </div>
-      )}
-    </>
+    <div onBlur={flush}>
+      <PayFields
+        value={{ payMethod: visit.payMethod, amount: visit.amount, blikPart: visit.blikPart ?? null }}
+        vat={props.vat}
+        agreed={props.agreed}
+        alert={props.alert}
+        onChange={(pay) => {
+          pending.current = pay;
+          clearTimeout(timer.current);
+          timer.current = setTimeout(flush, 400);
+        }}
+      />
+    </div>
   );
 }
 
