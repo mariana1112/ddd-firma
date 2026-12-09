@@ -9,14 +9,14 @@ import type { LatLng } from './geo';
 const API = 'https://places.googleapis.com/v1';
 
 /**
- * Klucz firmy wbudowany w aplikację (projekt Google Cloud „pogromcy-insektow”). Działa tylko ze strony aplikacji
- * (ograniczenie klucza do mariana1112.github.io) i tylko dla Places API (New). Klucz wpisany w Ustawieniach ma
- * pierwszeństwo.
+ * Podpowiedzi adresów z Google są WYŁĄCZONE (decyzja właściciela z 9.12.2026: bez ryzyka kosztów). Aplikacja nie
+ * wysyła wtedy żadnego zapytania do Google, pole „Szukaj adresu” znika, a klucz z Ustawień jest pomijany.
+ * Włączenie: PLACES_ENABLED = true i klucz w Ustawieniach (dane firmy), z limitami dziennymi w Google Cloud.
  */
-export const BUILT_IN_PLACES_KEY = 'AIzaSyAKF5S6_l5Pd-Li8OPb4L5JEWt8Mif5nGs';
+export const PLACES_ENABLED = false;
 
-/** Klucz do podpowiedzi: z Ustawień (dane firmy), a bez niego wbudowany. */
-export const placesKey = (fromSettings: string | undefined) => fromSettings?.trim() || BUILT_IN_PLACES_KEY;
+/** Klucz do podpowiedzi: z Ustawień (dane firmy). Pusty, gdy podpowiedzi są wyłączone. */
+export const placesKey = (fromSettings: string | undefined) => (PLACES_ENABLED ? fromSettings?.trim() ?? '' : '');
 
 export interface AddressSuggestion {
   placeId: string;

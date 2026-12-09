@@ -55,6 +55,7 @@ import { APP_BUILT, APP_VERSION, checkForUpdates } from '../lib/updates';
 import { useFeedback } from '../ui/feedback';
 import { Icon } from '../ui/icons';
 import { Badge, Empty, Field, Group, Info, Loading, Page, Row, Sheet } from '../ui/kit';
+import { PLACES_ENABLED } from '../data/places';
 
 // ---------- Więcej ----------
 
@@ -491,12 +492,14 @@ function SettingsForm(props: {
         <Field label="Telefon do BLIK-a" hint="Numer, na który klient wysyła BLIK na telefon.">
           <input type="tel" inputMode="tel" placeholder="+48 500 600 700" value={company.blikPhone ?? ''} onChange={(e) => setC({ blikPhone: formatPhoneInput(e.target.value) })} />
         </Field>
+        {PLACES_ENABLED && (
         <Field
           label="Klucz Google Maps (podpowiedzi adresów)"
-          hint="Puste: działa klucz wbudowany w aplikację. Wpisz inny tylko przy zmianie projektu Google Cloud (Places API (New), klucz ograniczony do strony aplikacji)."
+          hint="Klucz z projektu Google Cloud (Places API (New), ograniczony do strony aplikacji, z limitami dziennymi)."
         >
           <input value={company.googlePlacesKey ?? ''} placeholder="AIza…" autoComplete="off" spellCheck={false} onChange={(e) => setC({ googlePlacesKey: e.target.value.trim() })} />
         </Field>
+        )}
       </fieldset>
       </details>
       )}
