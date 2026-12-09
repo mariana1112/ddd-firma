@@ -5169,3 +5169,165 @@ dialog.pdf-preview::backdrop {
 .payf-line {
   font-variant-numeric: tabular-nums;
 }
+
+/* Kalendarz: „Dzisiaj” to przycisk w kolorze umówionych zabiegów, nie zaznaczona opcja */
+.btn-today {
+  color: var(--planned);
+  border: 1.5px solid var(--planned);
+  background: transparent;
+}
+.btn-today:active {
+  background: color-mix(in srgb, var(--planned) 15%, transparent);
+}
+
+/* Wiersz zabiegu w liście dnia (kalendarz, Pulpit): stan, telefon do dotknięcia */
+.agenda-item {
+  position: relative;
+}
+.agenda-has-phone .agenda-row {
+  padding-bottom: 32px;
+}
+.agenda-phone {
+  position: absolute;
+  left: 70px;
+  bottom: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 2px 8px 2px 0;
+  color: var(--primary);
+  font-size: 0.88rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+.agenda-done .agenda-row {
+  opacity: 0.55;
+}
+.agenda-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.agenda-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agenda-line .next-badge,
+.agenda-state {
+  flex: none;
+}
+.agenda-state {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+.agenda-state-done {
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+.agenda-state-now {
+  color: var(--on-primary);
+  background: var(--primary);
+}
+.agenda-now {
+  background: var(--primary-soft);
+  box-shadow: inset 4px 0 0 var(--primary);
+  padding-left: 8px;
+}
+.agenda-item:has(.agenda-next) .agenda-phone,
+.agenda-item:has(.agenda-now) .agenda-phone {
+  left: 78px;
+}
+
+/* Mój dzień pracy: adres szeroko, godzina wąsko */
+.workday-row > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.workday-row > :last-child {
+  flex: none;
+  width: 110px;
+}
+
+/* Pulpit: teraz i następne */
+.now-next {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.now-card,
+.next-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+}
+.now-card {
+  border: 2px solid var(--primary);
+  background: var(--primary-soft);
+}
+.next-card {
+  border: 2px solid #f79009;
+  background: color-mix(in srgb, #f79009 9%, var(--surface));
+}
+.now-label,
+.next-label {
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+.now-label {
+  color: var(--primary);
+}
+.next-label {
+  color: #c26a00;
+}
+.now-title {
+  color: var(--text);
+  text-decoration: none;
+  font-size: 1.05rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.now-sub {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.next-late {
+  color: var(--danger);
+}
+.now-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+/* Pulpit: dzisiejsze zabiegi jak lista w kalendarzu */
+.today-agenda {
+  padding: 4px 14px 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.today-agenda .agenda-day {
+  padding-top: 8px;
+}
+
+/* Pulpit: skróty na dole, mniejsze */
+.tiles-small .tile {
+  min-height: 0;
+  padding: 10px 6px;
+  font-size: 0.85rem;
+}
+
+.agenda-until {
+  color: #c26a00;
+  font-weight: 700;
+}

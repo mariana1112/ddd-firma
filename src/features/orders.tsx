@@ -2,9 +2,10 @@ import { priceInvoice } from '../data/invoice';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { nextVisitDays, previousVisitDay } from '../data/geo';
 import { NextDates } from './next-dates';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { mainPhone, orderMatches } from '../data/order-search';
+import { looksLikePhone, mainPhone, orderMatches, phoneDigits } from '../data/order-search';
+import { NEW_ORDER_DRAFT_KEY } from '../lib/drafts';
 import { orderCode, roman, visitCode, visitLabel } from '../data/codes';
 import { restoreRecord } from '../data/domain';
 import { currentVisit, dateTile, dayHeading, groupByDay, isArchived, nextVisitState, orderTerm, sortOrderRows, URGENT_LABEL, urgentReason, visitInFilter, visitUrgent, type ListFilter, type OrderSort } from '../data/order-list';
@@ -34,6 +35,20 @@ import { ContactBar, NextVisitPill, PayBadge, PinkBadge, VisitBadge, visitWhen, 
 
 type StatusFilter = ListFilter;
 type PayFilter = 'wszystkie' | PayBucket;
+
+/** Czy numer z szukania jest w niezapisanym szkicu nowego zlecenia (szkic nie jest jeszcze zleceniem). */
+function draftHasPhone(query: string): boolean {
+  if (!looksLikePhone(query)) return false;
+  try {
+    const raw = localStorage.getItem(NEW_ORDER_DRAFT_KEY);
+    if (!raw) return false;
+    const d = JSON.parse(raw) as Record<string, unknown>;
+    const wanted = phoneDigits(query);
+    return [d.phone1, d.phone2].some((p) => typeof p === 'string' && p.trim() !== '' && phoneDigits(p).includes(wanted));
+  } catch {
+    return false;
+  }
+}
 
 /** Kolejność wynika z filtra: zakończone od ostatniego, reszta od dziś (dziś, jutro, kolejne dni). */
 const sortFor = (status: StatusFilter): OrderSort => (status === 'wykonane' || status === 'archiwum' ? 'najpozniej' : 'od_dzis');
@@ -66,6 +81,11 @@ export function OrdersPage({ archive = false }: { archive?: boolean }) {
   // Wyszukiwanie z Pulpitu przychodzi w adresie (?q=…), np. numer osoby, która dzwoni.
   const [params] = useSearchParams();
   const [query, setQuery] = useState(() => params.get('q') ?? '');
+  // Kolejne szukanie z Pulpitu, gdy lista jest już otwarta: nowe zapytanie z adresu zastępuje stare.
+  const urlQuery = params.get('q');
+  useEffect(() => {
+    if (urlQuery !== null) setQuery(urlQuery);
+  }, [urlQuery]);
   const [status, setStatus] = useState<StatusFilter>(archive ? 'archiwum' : 'wszystkie');
   // Archiwum: całe zlecenia; lista: każdy zabieg osobno.
   const mode: 'zabiegi' | 'zlecenia' = archive ? 'zlecenia' : 'zabiegi';
@@ -173,6 +193,15 @@ export function OrdersPage({ archive = false }: { archive?: boolean }) {
       ) : (
         <>
           <Search value={query} onChange={setQuery} placeholder={archive ? 'Szukaj w archiwum: telefon, nazwisko, adres, kod' : 'Szukaj: telefon, nazwisko, adres, kod, fv23, fv, prot'} />
+          {searching && !archive && draftHasPhone(query) && (
+            <Link to="/zlecenia/nowe" className="notice notice-warn">
+              <Icon name="alert" />
+              <span>Ten numer jest w niezapisanym szkicu nowego zlecenia. Otwórz szkic i zapisz zlecenie, żeby dało się je znaleźć.</span>
+            </Link>
+          )}
+          {searching && !archive && rows.length === 0 && clients.length === 0 && looksLikePhone(query) && (
+            <p className="field-hint">Nie ma zlecenia z numerem {query.trim()}. Jeśli zlecenie dodano na innym telefonie, poczekaj na synchronizację (Więcej, Konto) i spróbuj ponownie.</p>
+          )}
           {searching && <p className="field-hint">{archive ? 'Szukam w archiwum' : `Szukam we wszystkich zleceniach${data?.firm ? ' całej firmy (wszystkie regiony)' : ''}, także zakończonych i w archiwum`}. Znalezione: {rows.length}.</p>}
           {searching && !archive && clients.length > 0 && (
             <Group title={`Klienci (${clients.length})`}>

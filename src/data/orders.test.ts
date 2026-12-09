@@ -493,8 +493,8 @@ describe('propozycje terminów', () => {
     expect(rest).toEqual([]);
     expect(first.date).toBe('2026-11-16');
     expect(first.travelMin).toBe(travelMinutes(first.distanceKm));
-    // 10:00 + 60 min zabiegu + dojazd, zaokrąglone w górę do kwadransa.
-    expect(first.start).toBe('2026-11-16T11:30');
+    // 10:00 + 60 min zabiegu + jazda 11 km (29 min przy 30 km/h) + 10 min na parkowanie, w górę do kwadransa.
+    expect(first.start).toBe('2026-11-16T11:45');
   });
 
   it('propozycja nie nachodzi na inne zabiegi tego dnia (ich czas trwania i dojazd)', async () => {
@@ -512,7 +512,8 @@ describe('propozycje terminów', () => {
     const s = min(first.start);
     // Ani w trakcie zabiegu 10:00–11:00, ani 11:30–13:30 (z dojazdem przed i po).
     expect(s + 60 <= 10 * 60 - 15 || s >= 13 * 60 + 30 + 15).toBe(true);
-    expect(first.start).toBe('2026-11-16T08:30');
+    // Przed zabiegiem 10:00: 10:00 − 60 min − 39 min dojazdu z parkowaniem, w dół do kwadransa.
+    expect(first.start).toBe('2026-11-16T08:15');
   });
 });
 

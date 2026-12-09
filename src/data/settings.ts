@@ -43,6 +43,7 @@ export function isDeviceMetaKey(key: string): boolean {
     key === 'adminOff' ||
     key === 'myApp' ||
     key === 'dayStart' ||
+    key === 'workday' ||
     key.startsWith('geo:') ||
     key.startsWith('numbers:') ||
     key.startsWith('counter:offline:')

@@ -21,6 +21,7 @@ import type { VisitStatus } from '../data/types';
 import { addDays, addMinutes, formatTerm, nowWarsaw, todayWarsaw } from '../lib/dates';
 import { getProfile } from '../data/settings';
 import { Icon } from '../ui/icons';
+import { AgendaVisitRow, untilText } from './agenda-row';
 import { useFeedback } from '../ui/feedback';
 import { Page } from '../ui/kit';
 import { eventOnDay, eventType, listEvents, type CalendarEvent } from '../data/events';
@@ -48,7 +49,7 @@ interface AgendaEvent {
   id: string;
   start: string;
   color: string;
-  extendedProps: { number: string; street: string; city: string; what: string; durationMin: number; pink: boolean; pinkNote: string; urgent: string | null; problem: string | null; next?: boolean; assigned?: string | null; complaint?: boolean };
+  extendedProps: { number: string; street: string; city: string; what: string; durationMin: number; pink: boolean; pinkNote: string; urgent: string | null; problem: string | null; next?: boolean; assigned?: string | null; complaint?: boolean; phone: string; status: VisitStatus };
 }
 
 /**
@@ -57,6 +58,8 @@ interface AgendaEvent {
  */
 function WeekAgenda(props: { events: AgendaEvent[]; custom: CalendarEvent[]; me: string | null; from: string; to: string; onOpen: (id: string) => void; onEvent: (e: CalendarEvent) => void }) {
   const today = todayWarsaw();
+  const clock = nowWarsaw();
+  const nowMin = Number(clock.slice(11, 13)) * 60 + Number(clock.slice(14, 16));
   const days: string[] = [];
   for (let d = props.from; d < props.to; d = addDays(d, 1)) days.push(d);
   return (
@@ -90,48 +93,49 @@ function WeekAgenda(props: { events: AgendaEvent[]; custom: CalendarEvent[]; me:
             </div>
           );
         }
+        const doneCount = list.filter((e) => e.extendedProps.status === 'wykonany').length;
         return (
           <section key={day}>
             <div className={day === today ? 'agenda-day today' : 'agenda-day'}>
               <span>{name}</span>
-              <span>{list.length || ''}</span>
+              <span>{list.length ? `${list.length} ${list.length === 1 ? 'zabieg' : list.length < 5 ? 'zabiegi' : 'zabiegów'}${doneCount ? ` · ${doneCount} ${doneCount === 1 ? 'zrobiony' : 'zrobione'}` : ''}` : ''}</span>
             </div>
             {extraRows}
             {list.map((e, index) => {
               const x = e.extendedProps;
-              const dur = x.durationMin >= 60 ? `${String(x.durationMin / 60).replace('.', ',')} h` : `${x.durationMin} min`;
               return (
-                <button key={e.id} type="button" className={x.next ? 'agenda-row agenda-next' : 'agenda-row'} onClick={() => props.onOpen(e.id)}>
-                  <span className="agenda-time">
-                    <span className="day-pos">
-                      {index + 1}/{list.length}
-                    </span>
-                    {e.start.slice(11, 16)}
-                    <small>{dur}</small>
-                  </span>
-                  <span className="agenda-bar" style={{ background: e.color }} />
-                  <span className="agenda-text">
-                    <span>
-                      <b>{x.number}</b> · {x.street || x.city || 'brak adresu'}
-                      {x.assigned ? <span className="agenda-assigned"> · {x.assigned.split(' ')[0]}</span> : null}
-                    </span>
-                    {(x.pink || x.urgent || x.problem !== null || x.next || x.complaint) && (
-                      <span className="agenda-tags">
-                        {x.next && <span className="next-badge">Następny</span>}
+                <AgendaVisitRow
+                  key={e.id}
+                  time={e.start.slice(11, 16)}
+                  durationMin={x.durationMin}
+                  pos={`${index + 1}/${list.length}`}
+                  color={e.color}
+                  number={x.number}
+                  street={x.street || x.city}
+                  phone={x.phone}
+                  status={x.status}
+                  next={x.next}
+                  until={x.next && day === today ? untilText(e.start.slice(11, 16), nowMin) : null}
+                  onOpen={() => props.onOpen(e.id)}
+                  tags={
+                    x.assigned || x.pink || x.urgent || x.problem !== null || x.complaint ? (
+                      <>
+                        {x.assigned && <span className="agenda-assigned">{x.assigned.split(' ')[0]}</span>}
                         {x.complaint && <span className="agenda-tag agenda-complaint">Reklamacja</span>}
                         {x.pink && <span className="agenda-pink">PINK</span>}
                         {x.urgent && <span className="agenda-tag agenda-urgent">{x.urgent}</span>}
                         {x.problem !== null && <span className="agenda-tag agenda-problem">Księgowa</span>}
-                      </span>
-                    )}
-                    {x.problem && <small className="agenda-problem-note">Księgowa: {x.problem}</small>}
-                    {x.pink && x.pinkNote.trim() ? (
-                      <small className="agenda-pink-note">{x.pinkNote.trim()}</small>
-                    ) : (
-                      <small>{[x.city, x.what].filter(Boolean).join(' · ')}</small>
-                    )}
-                  </span>
-                </button>
+                      </>
+                    ) : undefined
+                  }
+                  notes={
+                    <>
+                      {x.problem && <small className="agenda-problem-note">Księgowa: {x.problem}</small>}
+                      {x.pink && x.pinkNote.trim() && <small className="agenda-pink-note">{x.pinkNote.trim()}</small>}
+                    </>
+                  }
+                  sub={[x.city, x.what].filter(Boolean).join(' · ')}
+                />
               );
             })}
           </section>
@@ -369,9 +373,9 @@ export default function CalendarPage() {
             </button>
           ))}
         </div>
-        {/* „Dziś” zawsze w tym samym miejscu; wyróżniony, gdy oglądasz inny okres. */}
-        <button type="button" className={head.hasToday ? "btn btn-sm" : "btn btn-sm btn-primary"} disabled={head.hasToday} onClick={() => api()?.today()}>
-          Dziś
+        {/* „Dzisiaj” zawsze w tym samym miejscu i zawsze wygląda jak przycisk (inny kolor niż wybrany widok). */}
+        <button type="button" className="btn btn-sm btn-today" onClick={() => api()?.today()}>
+          <Icon name="calendar" size={16} /> Dzisiaj
         </button>
       </div>
       <div className={head.view === 'listWeek' ? 'calendar calendar-agenda' : 'calendar'} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>

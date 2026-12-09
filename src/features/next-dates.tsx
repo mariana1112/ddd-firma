@@ -1,3 +1,4 @@
+import { workdayBounds } from '../data/workday';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { visitCode } from '../data/codes';
 import { freeSlots, nextVisitDays, type DayStop } from '../data/geo';
@@ -34,6 +35,8 @@ export function NextDates(props: {
     // Moje wolne i urlop wykluczają dzień, a wydarzenia z godzinami zajmują te godziny.
     const events = await listEvents();
     const me = (await getProfile()).userId;
+    // Godziny dnia pracy (bez położenia kolejnego zabiegu dojazd z domu liczy się jako 30 minut).
+    const bounds = await workdayBounds();
     return days
       .filter((date) => !dayOff(events, date, me))
       .map((date) => {
@@ -45,7 +48,7 @@ export function NextDates(props: {
           })
           .concat(eventBusy(events, date, me).map((b) => ({ ...b, city: '', point: null })));
         // Licznik „(N zab.)” tylko z zabiegów, bez wydarzeń.
-        return { date, time: freeSlots(stops, null, props.durationMin || 60)[0] ?? null, busy: all.filter((v) => v.start!.slice(0, 10) === date).length };
+        return { date, time: freeSlots(stops, null, props.durationMin || 60, { day: bounds })[0] ?? null, busy: all.filter((v) => v.start!.slice(0, 10) === date).length };
       })
       .filter((p): p is { date: string; time: string; busy: number } => p.time !== null);
   }, [props.after, props.durationMin, props.exclude]);

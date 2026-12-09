@@ -1,3 +1,4 @@
+import { workdayBounds } from '../data/workday';
 import { NipLookup } from './nip-lookup';
 import { orderCode, visitCode } from '../data/codes';
 import { isSyncConfigured } from '../data/sync/config';
@@ -535,7 +536,8 @@ function Suggestions(props: { state: FormState; onPick: (s: Suggestion) => void 
       const me = (await getProfile()).userId;
       const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
       const len = Number(duration) || 60;
-      const free = suggestSlots(target, len, todayWarsaw(), planned).filter((s) => {
+      const bounds = await workdayBounds();
+      const free = suggestSlots(target, len, todayWarsaw(), planned, bounds).filter((s) => {
         if (dayOff(events, s.date, me)) return false;
         const a = toMin(s.start.slice(11, 16));
         return !eventBusy(events, s.date, me).some((b) => {
@@ -601,12 +603,13 @@ function DayPlan(props: { state: FormState; onPick: (time: string) => void }) {
       const off = dayOff(events, date, me);
       for (const b of eventBusy(events, date, me)) stops.push({ ...b, city: '', point: null });
       const target = online && city.trim() ? await locatePlace({ street, city, postalCode, mapsLink }) : null;
+      const bounds = await workdayBounds();
       const now = nowWarsaw();
       const nowMin = date === now.slice(0, 10) ? Number(now.slice(11, 13)) * 60 + Number(now.slice(14, 16)) : undefined;
       if (!cancelled)
         setPlan({
           stops: stops.sort((a, b) => a.start.localeCompare(b.start)),
-          slots: off ? [] : freeSlots(stops, target, Number(duration) || 60, { nowMin }),
+          slots: off ? [] : freeSlots(stops, target, Number(duration) || 60, { nowMin, day: bounds }),
           off: off ? off.name : null,
         });
     })();

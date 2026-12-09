@@ -49,6 +49,7 @@ describe('położenie zlecenia po ulicy', () => {
 
   it('nieznana ulica: środek miejscowości', async () => {
     const point = await locatePlace({ street: 'Nieistniejąca', city: 'Gdańsk', postalCode: '' });
-    expect(point).toEqual({ lat: 54.352, lng: 18.6466 });
+    // Środek miejscowości jest oznaczony jako przybliżony: dojazd w mieście liczy się wtedy co najmniej 25 min.
+    expect(point).toEqual({ lat: 54.352, lng: 18.6466, approx: true });
   });
 });

@@ -1,7 +1,7 @@
 import { roman, visitLabel } from '../data/codes';
 import { scopeText } from '../data/visit-terms';
 import { mainPhone } from '../data/order-search';
-import { addressMissing, dayPositions, nextVisitOfDay, paymentMissing } from '../data/order-list';
+import { addressMissing, nextVisitOfDay, paymentMissing } from '../data/order-list';
 import { orderCode } from '../data/codes';
 import { dropEditDraft, listDrafts } from '../lib/drafts';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -13,7 +13,9 @@ import { orderAddress, pestName, firstName } from '../data/texts';
 import type { Order, Visit } from '../data/types';
 import { addDays, formatDate, formatDateLong, formatTime, todayWarsaw, nowWarsaw } from '../lib/dates';
 import { Icon } from '../ui/icons';
-import { Badge, Empty, Group, Loading, Page, Row } from '../ui/kit';
+import { Badge, Collapsible, Empty, Group, Loading, Page, Row } from '../ui/kit';
+import { AgendaVisitRow, statusColor, untilText } from './agenda-row';
+import { NowNext } from './now-next';
 import { SyncNotice, SyncStale } from './account';
 import { RegionLine } from './regions';
 import { PinkBadge, VisitBadge } from './common';
@@ -54,6 +56,7 @@ function QuickSearch() {
 
 /** Powód, dla którego zabieg jest w „Pilnych”. */
 type TodoReason = 'w_trakcie' | 'platnosc' | 'opis' | 'adres' | 'zalegly';
+const TODO_SHORT: Record<TodoReason, string> = { w_trakcie: 'niedokończone', platnosc: 'bez płatności', opis: 'do opisania', adres: 'bez adresu', zalegly: 'zaległe' };
 const TODO_LABEL: Record<TodoReason, string> = { w_trakcie: 'Niedokończony', platnosc: 'Uzupełnij płatność', opis: 'Do opisania', adres: 'Uzupełnij adres', zalegly: 'Zaległy termin' };
 
 function VisitRow({ visit, order, timeOnly, urgent, reason, next, pos }: { visit: Visit; order: Order; timeOnly?: boolean; urgent?: boolean; reason?: TodoReason; next?: boolean; pos?: { n: number; of: number } }) {
@@ -97,6 +100,7 @@ function readSeen(): string[] {
 }
 
 export function DashboardPage() {
+  const navigate = useNavigate();
   // Szkice są w pamięci przeglądarki, której baza nie obserwuje: po porzuceniu szkicu odświeżamy ręcznie.
   const [, refresh] = useState(0);
   // Nowe zlecenia od innych, które technik już zobaczył (tylko na tym urządzeniu).
@@ -138,8 +142,6 @@ export function DashboardPage() {
   const todayList = planned.filter(({ visit }) => visit.start!.slice(0, 10) === today);
   // Następny zabieg w kolejce dnia: wyróżniony, żeby nie szukać, gdzie jechać dalej.
   const nextId = nextVisitOfDay(todayList.map((x) => x.visit), nowWarsaw());
-  // Numer zabiegu w dniu („2/5”), liczony ze wszystkich zabiegów dnia.
-  const positions = dayPositions(data.visits);
   // Nowe zlecenia na dziś i jutro dodane przez kogoś innego (np. szefa), jeszcze nieoznaczone jako widziane.
   const fresh = planned.filter(
     ({ visit, order }) =>
@@ -174,6 +176,23 @@ export function DashboardPage() {
     return o ? [{ order: o, visitId: d.visitId }] : [];
   });
   const todoCount = todo.length + (drafts.newOrder ? 1 : 0) + draftEdits.length;
+  // Zwinięte „Pilne”: w nagłówku krótko, czego dotyczą (np. „2 niedokończone, 3 bez płatności”).
+  const todoSummary = [
+    drafts.newOrder || draftEdits.length ? `${(drafts.newOrder ? 1 : 0) + draftEdits.length} niezapisane` : '',
+    ...(['w_trakcie', 'platnosc', 'adres', 'zalegly'] as TodoReason[]).map((r) => {
+      const n = todo.filter((t) => t.reason === r).length;
+      return n ? `${n} ${TODO_SHORT[r]}` : '';
+    }),
+  ]
+    .filter(Boolean)
+    .join(', ');
+  // Dzisiaj w wyglądzie listy z kalendarza: także wykonane (przygaszone), bez odwołanych.
+  const todayAll = withOrder
+    .filter(({ visit }) => visit.start && visit.status !== 'odwolany' && (visit.status === 'wykonany' ? (visit.doneOn ?? visit.start.slice(0, 10)) : visit.start.slice(0, 10)) === today)
+    .sort((a, b) => a.visit.start!.localeCompare(b.visit.start!));
+  const todayDone = todayAll.filter(({ visit }) => visit.status === 'wykonany').length;
+  const clock = nowWarsaw();
+  const nowMin = Number(clock.slice(11, 13)) * 60 + Number(clock.slice(14, 16));
 
   const hasData = data.orders.length > 0;
   // Z kontem firmy dane są w zaszyfrowanej kopii na serwerze, więc Pulpit nie straszy kopią zapasową.
@@ -216,21 +235,45 @@ export function DashboardPage() {
 
       <QuickSearch />
 
+      {/* Start dnia („Jadę”) i kilometrówka dnia: na górze, rano to pierwsza rzecz do zrobienia. */}
+      <DayCard />
 
-      <div className="tiles">
-        <Link to="/zlecenia/nowe" className="tile tile-primary">
-          <Icon name="plus" size={26} />
-          <span>Nowe zlecenie</span>
-        </Link>
-        <Link to="/koszty" className="tile">
-          <Icon name="receipt" size={26} />
-          <span>Dodaj koszt</span>
-        </Link>
-        <Link to="/wizytowka" className="tile">
-          <Icon name="wallet" size={26} />
-          <span>Wizytówka</span>
-        </Link>
-      </div>
+      {/* Na jakim zabiegu jestem teraz i co jest następne (za ile, dojazd, o której wyjechać). */}
+      <NowNext today={todayAll} nextId={nextId} />
+
+      <section className="today-agenda">
+        <div className="agenda-day today">
+          <span>Dzisiaj</span>
+          <span>{todayAll.length ? `${todayAll.length} ${todayAll.length === 1 ? 'zabieg' : todayAll.length < 5 ? 'zabiegi' : 'zabiegów'}${todayDone ? ` · ${todayDone} ${todayDone === 1 ? 'zrobiony' : 'zrobione'}` : ''}` : ''}</span>
+        </div>
+        {todayAll.length === 0 && <Empty title="Brak zabiegów na dziś" />}
+        {todayAll.map(({ visit, order }, index) => (
+          <AgendaVisitRow
+            key={visit.id}
+            time={visit.start!.slice(11, 16)}
+            durationMin={visit.durationMin || 60}
+            pos={`${index + 1}/${todayAll.length}`}
+            color={statusColor(visit)}
+            number={visitLabel(order, visit)}
+            street={[order.street, order.houseNo].filter(Boolean).join(' ') + (order.building === 'blok' && order.flatNo.trim() ? `/${order.flatNo.trim()}` : '') || order.city}
+            phone={mainPhone(order)}
+            status={visit.status}
+            next={visit.id === nextId}
+            until={visit.id === nextId ? untilText(visit.start!.slice(11, 16), nowMin) : null}
+            onOpen={() => navigate(`/zabieg/${visit.id}`)}
+            tags={
+              order.pink || visit.complaintOf || (visit.assignedName && visit.status === 'zaplanowany') ? (
+                <>
+                  {visit.assignedName && visit.status === 'zaplanowany' && <span className="agenda-assigned">{visit.assignedName.split(' ')[0]}</span>}
+                  {visit.complaintOf && <span className="agenda-tag agenda-complaint">Reklamacja</span>}
+                  {order.pink && <span className="agenda-pink">PINK</span>}
+                </>
+              ) : undefined
+            }
+            sub={[order.city, pestName(order).toLowerCase(), `zabieg ${roman(visit.seq)}`].filter(Boolean).join(' · ')}
+          />
+        ))}
+      </section>
 
       {!data.profile.name && (
         <Link to="/ustawienia" className="notice notice-info">
@@ -249,7 +292,7 @@ export function DashboardPage() {
       )}
 
       {todoCount > 0 && (
-        <Group title={`Pilne (${todoCount})`}>
+        <Collapsible title={`Pilne (${todoCount})`} summary={todoSummary}>
           {drafts.newOrder && (
             <Row to="/zlecenia/nowe" icon="clipboard" title="Niedokończone nowe zlecenie" sub={drafts.newOrder} trailing={<Badge tone="warn">Szkic</Badge>} />
           )}
@@ -273,7 +316,7 @@ export function DashboardPage() {
           {todo.map(({ visit, order, reason }) => (
             <VisitRow key={`${reason}-${visit.id}`} visit={visit} order={order} reason={reason} />
           ))}
-        </Group>
+        </Collapsible>
       )}
 
       {toDescribe.length > 0 && (
@@ -286,24 +329,29 @@ export function DashboardPage() {
 
       <DuplicatesGroup />
 
-      <Group title={`Dzisiaj${todayList.length ? ` (${todayList.length})` : ''}`}>
-        {todayList.length === 0 && <Empty title="Brak zabiegów na dziś" />}
-        {todayList.map(({ visit, order }) => (
-          <VisitRow key={visit.id} visit={visit} order={order} timeOnly next={visit.id === nextId} pos={positions.get(visit.id)} />
-        ))}
-      </Group>
-
-      <DayCard />
-
       <TomorrowReminders />
 
-
-      <Group title={`Jutro${tomorrowList.length ? ` (${tomorrowList.length})` : ''}`}>
+      <Collapsible title={`Jutro${tomorrowList.length ? ` (${tomorrowList.length})` : ''}`} summary={tomorrowList.length ? tomorrowList.slice(0, 3).map(({ visit, order }) => `${formatTime(visit.start!)} ${order.city || order.street}`).join(', ') : 'brak zabiegów'}>
         {tomorrowList.length === 0 && <Empty title="Brak zabiegów na jutro" />}
         {tomorrowList.map(({ visit, order }) => (
           <VisitRow key={visit.id} visit={visit} order={order} timeOnly />
         ))}
-      </Group>
+      </Collapsible>
+
+      <div className="tiles tiles-small">
+        <Link to="/zlecenia/nowe" className="tile tile-primary">
+          <Icon name="plus" size={22} />
+          <span>Nowe zlecenie</span>
+        </Link>
+        <Link to="/koszty" className="tile">
+          <Icon name="receipt" size={22} />
+          <span>Dodaj koszt</span>
+        </Link>
+        <Link to="/wizytowka" className="tile">
+          <Icon name="wallet" size={22} />
+          <span>Wizytówka</span>
+        </Link>
+      </div>
     </Page>
   );
 }

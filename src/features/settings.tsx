@@ -1,3 +1,4 @@
+import { WorkdaySection } from './workday-settings';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { VehicleSwitcher } from './trips';
 import { bankPayments, paymentUnchecked } from '../data/accounting';
@@ -499,6 +500,8 @@ function SettingsForm(props: {
       </fieldset>
       </details>
       )}
+
+      <WorkdaySection />
 
       <details className="settings-section">
         <summary>

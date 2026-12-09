@@ -15,6 +15,8 @@ import type { Order, Visit } from './types';
 export interface LatLng {
   lat: number;
   lng: number;
+  /** Tylko środek miejscowości (ulicy nie znaleziono): odległość w mieście jest nieznana. */
+  approx?: boolean;
 }
 
 export function haversineKm(a: LatLng, b: LatLng): number {
@@ -25,9 +27,27 @@ export function haversineKm(a: LatLng, b: LatLng): number {
   return 2 * 6371 * Math.asin(Math.sqrt(h));
 }
 
-/** Szacowany czas przejazdu: drogi są ok. 30% dłuższe niż linia prosta, średnio 45 km/h. */
+/**
+ * Szacowany czas jazdy: drogi są ok. 30% dłuższe niż linia prosta, średnio 30 km/h (miasto, światła, korki),
+ * co najmniej 15 minut.
+ */
 export function travelMinutes(km: number): number {
-  return Math.max(10, Math.round(((km * 1.3) / 45) * 60));
+  return Math.max(15, Math.round(((km * 1.3) / 30) * 60));
+}
+
+/** Zapas między zabiegami na parkowanie, dojście i wejście do klienta. */
+export const PARKING_MIN = 10;
+/** Dojazd, gdy znamy tylko miejscowość (np. dwa adresy w Gdańsku bez znalezionej ulicy): co najmniej tyle. */
+export const APPROX_MIN = 25;
+
+/**
+ * Czas od wyjścia z jednego miejsca do rozpoczęcia pracy w drugim: jazda plus zapas na parkowanie. Bez położenia
+ * 30 minut; gdy któreś miejsce to tylko środek miejscowości, jazda co najmniej 25 minut.
+ */
+export function driveMinutes(a: LatLng | null, b: LatLng | null): number {
+  if (!a || !b) return 30;
+  const ride = travelMinutes(haversineKm(a, b));
+  return (a.approx || b.approx ? Math.max(ride, APPROX_MIN) : ride) + PARKING_MIN;
 }
 
 const geoKey = (city: string, postalCode: string) => `geo:${normalizeForSearch(`${postalCode.trim()} ${city.trim()}`)}`;
@@ -99,7 +119,8 @@ export async function locatePlace(place: Place): Promise<LatLng | null> {
     });
     if (point) return point;
   }
-  return locate(place.city, place.postalCode);
+  const city = await locate(place.city, place.postalCode);
+  return city ? { ...city, approx: true } : null;
 }
 
 /** Miejscowość z ulicą do opisu trasy: „Gdańsk, Grunwaldzka”. */
@@ -111,6 +132,8 @@ export interface Suggestion {
   distanceKm: number;
   travelMin: number;
   near: { order: Order; visit: Visit };
+  /** Do kolejności: odległość od najbliższego zabiegu albo od domu (pierwszy i ostatni zabieg dnia). */
+  rank?: number;
 }
 
 const WORK_START = '08:00';
@@ -128,6 +151,7 @@ export function suggestSlots(
   durationMin: number,
   today: string,
   planned: Array<{ order: Order; visit: Visit; point: LatLng | null }>,
+  day: WorkdayBounds = {},
 ): Suggestion[] {
   const limit = addDays(today, 14);
   const nowMin = toMin(nowWarsaw().slice(11, 16));
@@ -143,31 +167,36 @@ export function suggestSlots(
     const current = best.get(date);
     if (current && current.distanceKm <= distanceKm) continue;
     const travelMin = travelMinutes(distanceKm);
+    const gap = driveMinutes(point, target);
     // Cały plan dnia: każdy zabieg z jego czasem trwania i położeniem (dojazdy w obie strony).
     const stops: DayStop[] = active
       .filter((p) => p.visit.start!.slice(0, 10) === date)
       .map((p) => ({ start: p.visit.start!, durationMin: p.visit.durationMin || 60, label: '', city: '', point: p.point }));
     const fits = (startMin: number) => {
-      if (startMin < toMin(WORK_START) || startMin + durationMin > toMin(WORK_END)) return false;
+      if (!withinDay(stops, target, startMin, durationMin, day)) return false;
       if (date === today && startMin < nowMin) return false;
       return !stops.some((st) => {
         const s0 = toMin(st.start.slice(11, 16));
         const s1 = s0 + st.durationMin;
-        return startMin < s1 + drive(st.point, target) && startMin + durationMin + drive(target, st.point) > s0;
+        return startMin < s1 + driveMinutes(st.point, target) && startMin + durationMin + driveMinutes(target, st.point) > s0;
       });
     };
     const near0 = toMin(visit.start!.slice(11, 16));
-    const after = Math.ceil((near0 + (visit.durationMin || 60) + travelMin) / 15) * 15;
-    const before = Math.floor((near0 - durationMin - travelMin) / 15) * 15;
+    const after = Math.ceil((near0 + (visit.durationMin || 60) + gap) / 15) * 15;
+    const before = Math.floor((near0 - durationMin - gap) / 15) * 15;
     let startMin = [after, before].find(fits);
     if (startMin === undefined) {
-      const free = freeSlots(stops, target, durationMin, date === today ? { nowMin } : {})[0];
+      const free = freeSlots(stops, target, durationMin, date === today ? { nowMin, day } : { day })[0];
       if (!free) continue;
       startMin = toMin(free);
     }
-    best.set(date, { start: `${date}T${toHhmm(startMin)}`, date, distanceKm, travelMin, near: { order: item.order, visit } });
+    // Pierwszy albo ostatni zabieg dnia: liczy się też bliskość domu (start i koniec dnia).
+    const first = !stops.some((st) => toMin(st.start.slice(11, 16)) < startMin!);
+    const last = !stops.some((st) => toMin(st.start.slice(11, 16)) > startMin!);
+    const homeKm = Math.min(first && day.home ? haversineKm(day.home, target) : Infinity, last && day.endPoint ? haversineKm(day.endPoint, target) : Infinity);
+    best.set(date, { start: `${date}T${toHhmm(startMin)}`, date, distanceKm, travelMin, near: { order: item.order, visit }, rank: Math.min(distanceKm, homeKm) });
   }
-  return [...best.values()].sort((a, b) => a.distanceKm - b.distanceKm || a.date.localeCompare(b.date)).slice(0, 5);
+  return [...best.values()].sort((a, b) => (a.rank ?? a.distanceKm) - (b.rank ?? b.distanceKm) || a.date.localeCompare(b.date)).slice(0, 5);
 }
 
 // ---------- Aktualna pozycja: adres z miejsca, w którym stoi technik ----------
@@ -249,28 +278,54 @@ export interface DayStop {
 const toMin = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
 const toHhmm = (min: number) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
 const roundUp10 = (min: number) => Math.ceil(min / 10) * 10;
-/** Dojazd między dwoma miejscami: z odległości, a bez położenia przyjmujemy 30 minut. */
-const drive = (a: LatLng | null, b: LatLng | null) => (a && b ? travelMinutes(haversineKm(a, b)) : 30);
+
+/**
+ * Dzień pracy technika (ustawienia „Mój dzień pracy”): od której i skąd startuje, do której i dokąd wraca. Bez
+ * ustawień 8:00–19:00 bez dojazdu z domu.
+ */
+export interface WorkdayBounds {
+  startMin?: number;
+  endMin?: number;
+  home?: LatLng | null;
+  endPoint?: LatLng | null;
+}
+
+/**
+ * Czy zabieg mieści się w dniu pracy: pierwszy zabieg dnia zaczyna się po dojeździe z domu, ostatni kończy się tak,
+ * żeby zdążyć wrócić na koniec dnia.
+ */
+export function withinDay(stops: DayStop[], target: LatLng | null, startMin: number, durationMin: number, day: WorkdayBounds = {}): boolean {
+  const dayStart = day.startMin ?? toMin(WORK_START);
+  const dayEnd = day.endMin ?? toMin(WORK_END);
+  const end = startMin + durationMin;
+  const before = stops.some((st) => toMin(st.start.slice(11, 16)) < startMin);
+  const after = stops.some((st) => toMin(st.start.slice(11, 16)) >= end);
+  const fromHome = !before && day.home ? driveMinutes(day.home, target) : 0;
+  const toHome = !after && day.endPoint ? driveMinutes(target, day.endPoint) : 0;
+  return startMin >= dayStart + fromHome && end + toHome <= dayEnd;
+}
 
 /**
  * Wolne godziny w danym dniu na nowy zabieg (co 10 minut): po każdym zabiegu z dojazdem, tak żeby zdążyć na
  * kolejny, w godzinach pracy 8:00–19:00, a dziś nie wcześniej niż teraz. Najwyżej 4 propozycje.
  */
-export function freeSlots(stops: DayStop[], target: LatLng | null, durationMin: number, opts: { nowMin?: number } = {}): string[] {
-  const dayStart = toMin(WORK_START);
-  const dayEnd = toMin(WORK_END);
+export function freeSlots(stops: DayStop[], target: LatLng | null, durationMin: number, opts: { nowMin?: number; day?: WorkdayBounds } = {}): string[] {
+  const day = opts.day ?? {};
+  const dayStart = day.startMin ?? toMin(WORK_START);
   const sorted = [...stops].sort((a, b) => a.start.localeCompare(b.start));
-  const candidates = [dayStart, ...sorted.map((s) => toMin(s.start.slice(11, 16)) + s.durationMin + drive(s.point, target))];
+  // Pierwsza propozycja: start dnia plus dojazd z domu (gdy ustawiony).
+  const first = dayStart + (day.home ? driveMinutes(day.home, target) : 0);
+  const candidates = [first, ...sorted.map((s) => toMin(s.start.slice(11, 16)) + s.durationMin + driveMinutes(s.point, target))];
   const out: string[] = [];
   for (const raw of candidates) {
     const start = roundUp10(Math.max(raw, opts.nowMin !== undefined ? roundUp10(opts.nowMin) : 0));
     const end = start + durationMin;
-    if (end > dayEnd) continue;
+    if (!withinDay(sorted, target, start, durationMin, day)) continue;
     const clash = sorted.some((s) => {
       const sStart = toMin(s.start.slice(11, 16));
       const sEnd = sStart + s.durationMin;
       // Nowy zabieg musi skończyć się z zapasem na dojazd do kolejnego i zacząć po dojeździe z poprzedniego.
-      return start < sEnd + drive(s.point, target) && end + drive(target, s.point) > sStart;
+      return start < sEnd + driveMinutes(s.point, target) && end + driveMinutes(target, s.point) > sStart;
     });
     const label = toHhmm(start);
     if (!clash && !out.includes(label)) out.push(label);
