@@ -31,7 +31,7 @@ Co i dlaczego zostało zrobione: [docs/HISTORIA.md](docs/HISTORIA.md).
 - Adres serwera i klucz publiczny: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`.
   Lokalnie w `.env.local` (nie commitować), na GitHubie w Settings → Variables repozytorium. Workflow sprawdza je przed budową.
 - Publikacja: push na `main` → GitHub Actions (testy → build → GitHub Pages).
-- Klucz Google Places jest wbudowany w `src/data/places.ts` i ograniczony do domeny strony.
+- Podpowiedzi adresów Google (Places API) są wyłączone od 9.12.2026, w kodzie (`PLACES_ENABLED` w `src/data/places.ts`) i w Google Cloud, żeby nie było kosztów. Nie włączaj ich bez prośby użytkownika.
 
 ## Polecenia
 
