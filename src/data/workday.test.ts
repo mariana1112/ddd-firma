@@ -49,3 +49,17 @@ describe('dojazdy i dzień pracy', () => {
     expect(untilText('10:00', 10 * 60 + 5)).toBe('teraz');
   });
 });
+
+describe('szukanie po numerze telefonu', () => {
+  it('cały numer w dowolnym zapisie znajduje tylko zlecenia z tym numerem, nie każde z „333”', async () => {
+    const { orderMatches } = await import('./order-search');
+    const o = (number: string, street = 'Polna') =>
+      ({ id: number, number: 12, prefix: '', clientName: 'Jan', street, houseNo: '333', flatNo: '', building: 'dom', city: 'Gdańsk', postalCode: '', pest: 'karaluchy', pestOther: '', invoice: 'brak', protocol: false, phones: [{ number, label: '' }] }) as never;
+    const list = [o('+48 333 333 333'), o('+48 603 333 444'), o('+48 500 111 333'), o('333333333')];
+    for (const q of ['+48 333 333 333', '333333333', '333 333 333', '+48333333333', '0048 333-333-333']) {
+      expect(list.filter((x) => orderMatches(x, q)).map((x: { id: string }) => x.id)).toEqual(['+48 333 333 333', '333333333']);
+    }
+    // Krótki fragment (np. końcówka numeru) dalej działa jak dotąd.
+    expect(orderMatches(o('+48 500 111 333'), '111 333')).toBe(true);
+  });
+});

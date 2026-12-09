@@ -36,6 +36,9 @@ export function orderMatches(order: Order, query: string): boolean {
   if (looksLikePhone(query)) {
     const wanted = phoneDigits(query);
     if (order.phones.some((p) => phoneDigits(p.number).includes(wanted))) return true;
+    // Cały numer (np. „+48 333 333 333”): tylko po numerze. Szukanie po kawałkach („333”) pokazywało każde zlecenie
+    // z „333” w telefonie albo adresie, a właściwe ginęło wśród nich.
+    if (wanted.length >= 7) return false;
   }
   // „fv23”, „fv”, „par”, „prot”: dokładne oznaczenia dokumentów, więc „fv” nie pokazuje faktur VAT.
   const tags = documentTags(order);

@@ -5331,3 +5331,21 @@ dialog.pdf-preview::backdrop {
   color: #c26a00;
   font-weight: 700;
 }
+
+/* Szukanie bez wyników: co sprawdzić (synchronizacja, region) */
+.search-help {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.search-help p {
+  margin: 0;
+}
+.search-help .notice {
+  align-self: stretch;
+}

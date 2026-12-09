@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { looksLikePhone, mainPhone, orderMatches, phoneDigits } from '../data/order-search';
 import { NEW_ORDER_DRAFT_KEY } from '../lib/drafts';
+import { SearchHelp } from './search-help';
 import { orderCode, roman, visitCode, visitLabel } from '../data/codes';
 import { restoreRecord } from '../data/domain';
 import { currentVisit, dateTile, dayHeading, groupByDay, isArchived, nextVisitState, orderTerm, sortOrderRows, URGENT_LABEL, urgentReason, visitInFilter, visitUrgent, type ListFilter, type OrderSort } from '../data/order-list';
@@ -199,9 +200,7 @@ export function OrdersPage({ archive = false }: { archive?: boolean }) {
               <span>Ten numer jest w niezapisanym szkicu nowego zlecenia. Otwórz szkic i zapisz zlecenie, żeby dało się je znaleźć.</span>
             </Link>
           )}
-          {searching && !archive && rows.length === 0 && clients.length === 0 && looksLikePhone(query) && (
-            <p className="field-hint">Nie ma zlecenia z numerem {query.trim()}. Jeśli zlecenie dodano na innym telefonie, poczekaj na synchronizację (Więcej, Konto) i spróbuj ponownie.</p>
-          )}
+          {searching && !archive && rows.length === 0 && clients.length === 0 && <SearchHelp query={query} />}
           {searching && <p className="field-hint">{archive ? 'Szukam w archiwum' : `Szukam we wszystkich zleceniach${data?.firm ? ' całej firmy (wszystkie regiony)' : ''}, także zakończonych i w archiwum`}. Znalezione: {rows.length}.</p>}
           {searching && !archive && clients.length > 0 && (
             <Group title={`Klienci (${clients.length})`}>
