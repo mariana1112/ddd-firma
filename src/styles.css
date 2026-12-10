@@ -5349,3 +5349,14 @@ dialog.pdf-preview::backdrop {
 .search-help .notice {
   align-self: stretch;
 }
+
+/* Przenoszenie danych między aplikacjami (Kopie zapasowe, tylko admin) */
+.transfer-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  margin-bottom: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}

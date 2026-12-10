@@ -191,10 +191,30 @@ export interface BackupSummary {
   exportedAt: string;
   includesPhotos: boolean;
   counts: Record<'orders' | 'visits' | 'trips' | 'expenses' | 'attachments' | 'clients' | 'jobs', number>;
+  /** Tabele z pliku, których ta aplikacja nie zna (np. z nowszej wersji dla firmy): nie zostaną wgrane. */
+  skipped: Array<{ table: string; count: number }>;
+}
+
+/** Tabele, które ta aplikacja umie wgrać z pliku. */
+const KNOWN_TABLES: readonly string[] = [...RECORD_TABLES, 'meta'];
+
+function skippedTables(tables: unknown): BackupSummary['skipped'] {
+  if (!isObject(tables)) return [];
+  return Object.entries(tables)
+    .filter(([name, rows]) => !KNOWN_TABLES.includes(name) && Array.isArray(rows) && rows.length > 0)
+    .map(([table, rows]) => ({ table, count: (rows as unknown[]).length }));
+}
+
+export interface ParseOptions {
+  /**
+   * Plik z nowszej wersji aplikacji (przenoszenie danych z wersji dla firmy). Wtedy plik z wyższą wersją schematu
+   * jest przyjmowany: znane tabele przechodzą walidację, nieznane pola rekordów zostają, a nieznane tabele są pomijane.
+   */
+  fromNewerApp?: boolean;
 }
 
 /** Odczytuje plik kopii i sprawdza go w całości, zanim cokolwiek zostanie zapisane. */
-export async function parseBackup(text: string): Promise<{ backup: BackupFile; summary: BackupSummary }> {
+export async function parseBackup(text: string, options: ParseOptions = {}): Promise<{ backup: BackupFile; summary: BackupSummary }> {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -203,8 +223,10 @@ export async function parseBackup(text: string): Promise<{ backup: BackupFile; s
   }
   const file = fileSchema.safeParse(raw);
   if (!file.success) throw new BackupError('To nie jest plik kopii zapasowej tej aplikacji.');
-  if (file.data.schemaVersion > SCHEMA_VERSION) {
-    throw new BackupError('Kopia pochodzi z nowszej wersji aplikacji. Najpierw zaktualizuj aplikację.');
+  if (file.data.schemaVersion > SCHEMA_VERSION && !options.fromNewerApp) {
+    throw new BackupError(
+      'Kopia pochodzi z nowszej wersji aplikacji. Najpierw zaktualizuj aplikację. Plik z nowej aplikacji dla firmy wgraj w „Przenoszenie danych”.',
+    );
   }
   if (file.data.checksum) {
     const actual = await sha256(JSON.stringify(file.data.tables));
@@ -234,8 +256,85 @@ export async function parseBackup(text: string): Promise<{ backup: BackupFile; s
         clients: active(t.clients),
         jobs: active(t.jobs),
       },
+      skipped: skippedTables(file.data.tables),
     },
   };
+}
+
+// ---------- Przenoszenie danych między aplikacjami (tylko admin) ----------
+
+export function transferFileName(exportedAt: string): string {
+  const stamp = nowWarsaw(new Date(exportedAt)).replace(/[-:]/g, '').replace('T', '-');
+  return `pogromcy-przeniesienie-${stamp}.json`;
+}
+
+/** Plik do przeniesienia: wszystkie dane z tego urządzenia, ze zdjęciami, w zwykłym formacie kopii. */
+export async function exportTransfer(): Promise<{ blob: Blob; filename: string }> {
+  const backup = await buildBackup({ includePhotos: true });
+  await markBackupDone(backup.exportedAt);
+  return {
+    blob: new Blob([JSON.stringify(backup)], { type: 'application/json' }),
+    filename: transferFileName(backup.exportedAt),
+  };
+}
+
+export interface TransferCounts {
+  orders: number;
+  visits: number;
+  /** Zdjęcia z plikiem na tym urządzeniu: tylko one trafią do pliku. */
+  photos: number;
+  /** Zdjęcia, które są jeszcze tylko na serwerze (nie przejdą). */
+  photosOnServer: number;
+}
+
+export async function transferCounts(): Promise<TransferCounts> {
+  const [orders, visits, photos, photosOnServer] = await Promise.all([
+    db.orders.filter((r) => !r.deletedAt).count(),
+    db.visits.filter((r) => !r.deletedAt).count(),
+    db.attachments.filter((r) => !r.deletedAt && r.blob !== null).count(),
+    db.attachments.filter((r) => !r.deletedAt && r.blob === null).count(),
+  ]);
+  return { orders, visits, photos, photosOnServer };
+}
+
+export interface MergePreview {
+  newOrders: number;
+  updatedOrders: number;
+  newVisits: number;
+  updatedVisits: number;
+  newPhotos: number;
+  /** Rekordy, które na tym urządzeniu są nowsze niż w pliku: zostają bez zmian. */
+  keptNewer: number;
+}
+
+/** Co zmieni scalenie pliku z danymi na urządzeniu (te same zasady co restoreBackup w trybie „merge”). */
+export async function previewMerge(backup: BackupFile): Promise<MergePreview> {
+  const compare = async (name: RecordTableName, incoming: Array<{ id: string; updatedAt: string; deletedAt?: string | null }>) => {
+    const current = new Map((await recordTable(name).toArray()).map((r) => [r.id, r.updatedAt]));
+    let added = 0;
+    let updated = 0;
+    let kept = 0;
+    for (const row of incoming) {
+      const existing = current.get(row.id);
+      if (existing === undefined) {
+        if (!row.deletedAt) added++;
+      } else if (existing < row.updatedAt) updated++;
+      else if (existing > row.updatedAt) kept++;
+    }
+    return { added, updated, kept };
+  };
+  let keptNewer = 0;
+  const result: MergePreview = { newOrders: 0, updatedOrders: 0, newVisits: 0, updatedVisits: 0, newPhotos: 0, keptNewer: 0 };
+  for (const name of RECORD_TABLES) {
+    const incoming = name === 'attachments' ? backup.tables.attachments : backup.tables[name];
+    const { added, updated, kept } = await compare(name, incoming);
+    keptNewer += kept;
+    if (name === 'orders') Object.assign(result, { newOrders: added, updatedOrders: updated });
+    if (name === 'visits') Object.assign(result, { newVisits: added, updatedVisits: updated });
+    if (name === 'attachments') result.newPhotos = added;
+  }
+  result.keptNewer = keptNewer;
+  return result;
 }
 
 function active(rows: BaseRecord[]): number {

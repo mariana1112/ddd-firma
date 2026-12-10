@@ -8,12 +8,16 @@ import { useEffect, useState, useRef } from 'react';
 import { normalizePrefix, orderCode, PREFIX_MAX, roman, visitCode } from '../data/codes';
 import {
   exportBackup,
+  exportTransfer,
   listSnapshots,
   parseBackup,
+  previewMerge,
   restoreBackup,
   restoreSnapshot,
+  transferCounts,
   type BackupFile,
   type BackupSummary,
+  type MergePreview,
   type RestoreMode,
 } from '../data/backup';
 import { RECORD_TABLES, recordTable, type RecordTableName } from '../data/db';
@@ -638,6 +642,8 @@ export function BackupPage() {
   const snapshots = useLiveQuery(() => listSnapshots());
   // Przy synchronizacji zastąpienie danych zaraz nadpisałby serwer, więc dostępne jest tylko scalanie.
   const synced = Boolean(useLiveQuery(async () => (await getSyncState()) ?? null));
+  // Przenoszenie danych między aplikacjami widzi tylko admin (właściciel firmy).
+  const isOwner = useLiveQuery(async () => (await getSyncState())?.role === 'owner') ?? false;
 
   useEffect(() => {
     void (async () => {
@@ -816,6 +822,8 @@ export function BackupPage() {
         </p>
       )}
 
+      {isOwner && <TransferSection />}
+
       <Sheet open={Boolean(pending)} title="Sprawdzono plik kopii" onClose={() => setPending(null)}>
         {pending && (
           <>
@@ -847,6 +855,140 @@ export function BackupPage() {
         )}
       </Sheet>
     </Page>
+  );
+}
+
+// ---------- Przenoszenie danych (tylko admin) ----------
+
+/**
+ * Przenoszenie danych między tą aplikacją a nową wersją dla firmy: plik ze wszystkimi danymi i zdjęciami w zwykłym
+ * formacie kopii, a w drugą stronę scalanie pliku z nowej wersji (nowe i nowsze rekordy, nic nie znika).
+ * Scalone rekordy idą na serwer jak zwykłe zmiany.
+ */
+function TransferSection() {
+  const { confirm, deliverFile, run, toast } = useFeedback();
+  const [busy, setBusy] = useState<'export' | 'parse' | 'import' | null>(null);
+  const [pending, setPending] = useState<{ backup: BackupFile; summary: BackupSummary; preview: MergePreview } | null>(null);
+  const counts = useLiveQuery(() => transferCounts());
+
+  const doExport = async () => {
+    const ok = await confirm({
+      title: 'Zapisać plik do przeniesienia?',
+      message:
+        'Plik ma wszystkie dane klientów bez szyfrowania. Przenieś go kablem albo pendrive’em, nie wysyłaj mailem ani komunikatorem. Po wgraniu w nowej aplikacji usuń go.',
+      confirmLabel: 'Zapisz plik',
+    });
+    if (!ok) return;
+    setBusy('export');
+    await run(async () => {
+      const { blob, filename } = await exportTransfer();
+      deliverFile(blob, filename);
+    });
+    setBusy(null);
+  };
+
+  const pickFile = async (file: File) => {
+    setBusy('parse');
+    await run(async () => {
+      const { backup, summary } = await parseBackup(await file.text(), { fromNewerApp: true });
+      setPending({ backup, summary, preview: await previewMerge(backup) });
+    });
+    setBusy(null);
+  };
+
+  const doImport = async () => {
+    if (!pending) return;
+    setBusy('import');
+    await run(async () => {
+      await restoreBackup(pending.backup, 'merge');
+      setPending(null);
+      toast('Wgrano dane z nowej aplikacji');
+    });
+    setBusy(null);
+  };
+
+  const p = pending?.preview;
+  const nothing = p && p.newOrders + p.updatedOrders + p.newVisits + p.updatedVisits + p.newPhotos === 0;
+
+  return (
+    <>
+      <Group title="Przenoszenie danych" plain>
+        <p className="field-hint">
+          Między tą aplikacją a nową wersją dla firmy. Dane całej firmy z tego telefonu, razem ze zdjęciami. Widzi to tylko admin.
+        </p>
+        <div className="transfer-card">
+          <strong>Zabierz dane do nowej aplikacji</strong>
+          <span className="field-hint">
+            {counts
+              ? `${counts.orders} zleceń · ${counts.visits} zabiegów · ${counts.photos} zdjęć`
+              : 'Liczę dane…'}
+          </span>
+          {counts && counts.photosOnServer > 0 && (
+            <span className="field-hint">
+              {counts.photosOnServer} zdjęć jest jeszcze tylko na serwerze i nie trafi do pliku. Otwórz te zlecenia, żeby je pobrać.
+            </span>
+          )}
+          <button type="button" className="btn btn-block" disabled={busy !== null} onClick={() => void doExport()}>
+            <Icon name="file" /> {busy === 'export' ? 'Zapisuję plik…' : 'Zapisz plik do przeniesienia'}
+          </button>
+        </div>
+        <div className="transfer-card">
+          <strong>Wgraj dane z nowej aplikacji</strong>
+          <span className="field-hint">Dopisuje nowe i nowsze. Niczego nie kasuje.</span>
+          <label className="btn btn-block btn-file">
+            {busy === 'parse' ? 'Sprawdzam plik…' : 'Wybierz plik'}
+            <input
+              type="file"
+              accept="application/json,.json"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) void pickFile(file);
+              }}
+            />
+          </label>
+        </div>
+        <div className="notice notice-warn">
+          <Icon name="alert" />
+          <span>Plik ma dane klientów bez szyfrowania. Przenoś go kablem lub pendrive’em, nie wysyłaj mailem ani komunikatorem. Po wgraniu usuń.</span>
+        </div>
+      </Group>
+
+      <Sheet open={Boolean(pending)} title="Sprawdzono plik" onClose={() => setPending(null)}>
+        {pending && p && (
+          <>
+            <p className="sheet-text">Zapisany {formatInstant(pending.summary.exportedAt)}</p>
+            <div className="stats">
+              <div className="stat"><span className="stat-label">Nowe zlecenia</span><span className="stat-value">{p.newOrders}</span></div>
+              <div className="stat"><span className="stat-label">Zaktualizowane zlecenia</span><span className="stat-value">{p.updatedOrders}</span></div>
+              <div className="stat"><span className="stat-label">Nowe zabiegi</span><span className="stat-value">{p.newVisits}</span></div>
+              <div className="stat"><span className="stat-label">Zaktualizowane zabiegi</span><span className="stat-value">{p.updatedVisits}</span></div>
+              <div className="stat"><span className="stat-label">Nowe zdjęcia</span><span className="stat-value">{p.newPhotos}</span></div>
+              <div className="stat"><span className="stat-label">Zostają (tu nowsze)</span><span className="stat-value">{p.keptNewer}</span></div>
+            </div>
+            {pending.summary.skipped.length > 0 && (
+              <p className="field-hint">
+                Pominięte, bo tej aplikacji ich nie ma: {pending.summary.skipped.map((s) => `${s.table} (${s.count})`).join(', ')}.
+              </p>
+            )}
+            {!pending.summary.includesPhotos && <p className="field-hint">Plik nie ma zdjęć. Zdjęcia na tym telefonie zostaną bez zmian.</p>}
+            <p className="field-hint">Przed wgraniem zapiszę migawkę obecnych danych. Wgrane zmiany pójdą na serwer firmy.</p>
+            <div className="btn-stack">
+              {nothing ? (
+                <p className="field-hint">Tu nie ma czego wgrać: wszystko z pliku już jest w tej aplikacji.</p>
+              ) : (
+                <button type="button" className="btn btn-primary" disabled={busy !== null} onClick={() => void doImport()}>
+                  {busy === 'import' ? 'Wgrywam…' : 'Wgraj i wyślij na serwer'}
+                </button>
+              )}
+              <button type="button" className="btn" onClick={() => setPending(null)}>
+                Anuluj
+              </button>
+            </div>
+          </>
+        )}
+      </Sheet>
+    </>
   );
 }
 
